@@ -1,0 +1,65 @@
+// Persistent, isolated whisper.cpp worker. Pipes carry mono s16le at 16 kHz.
+#include "whisper.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+int main(int argc, char **argv) {
+    if (argc != 4) return 1;
+    const bool npu = strstr(whisper_print_system_info(), "VITISAI = 1") != nullptr;
+    auto opts = whisper_context_default_params();
+    opts.use_gpu = false;
+    auto *model = whisper_init_from_file_with_params(argv[1], opts);
+    if (!model) return 2;
+    auto vp = whisper_vad_default_context_params();
+    vp.use_gpu = false;
+    vp.n_threads = 1;
+    auto *vad = whisper_vad_init_from_file_with_params(argv[2], vp);
+    if (!vad) return 3;
+    auto p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    p.n_threads = 2;
+    p.language = argv[3];
+    if (strcmp(p.language, "auto") && whisper_lang_id(p.language) < 0) return 4;
+    p.no_context = true;
+    p.print_progress = p.print_realtime = p.print_timestamps = p.print_special = false;
+    p.temperature_inc = 0;
+    p.greedy.best_of = 1;
+    p.suppress_nst = true;
+    printf("READY %s\n", npu ? "npu" : "cpu");
+    fflush(stdout);
+
+    uint32_t count;
+    while (fread(&count, sizeof(count), 1, stdin) == 1) {
+        if (count > WHISPER_SAMPLE_RATE * 30 || count == 0) return 5;
+        std::vector<int16_t> pcm(count);
+        if (fread(pcm.data(), sizeof(int16_t), count, stdin) != count) return 6;
+        std::vector<float> samples(count);
+        std::transform(pcm.begin(), pcm.end(), samples.begin(),
+                       [](int16_t s) { return s / 32768.f; });
+
+        // Gate whole windows so pauses and timestamps survive unchanged.
+        auto params = whisper_vad_default_params();
+        params.min_speech_duration_ms = 140;
+        auto *segments = whisper_vad_segments_from_samples(vad, params, samples.data(), count);
+        if (!segments) return 7;
+        const int speech = whisper_vad_segments_n_segments(segments);
+        whisper_vad_free_segments(segments);
+        if (speech) {
+            samples.resize(std::max<size_t>(count, WHISPER_SAMPLE_RATE * 2), 0);
+            if (whisper_full(model, p, samples.data(), samples.size()) != 0) return 8;
+            for (int i = 0; i < whisper_full_n_segments(model); ++i) {
+                std::string text = whisper_full_get_segment_text(model, i);
+                for (auto &ch : text) if (ch == '\r' || ch == '\n') ch = ' ';
+                printf("TEXT %lld %s\n", (long long) whisper_full_get_segment_t0(model, i), text.c_str());
+            }
+        }
+        puts("DONE");
+        fflush(stdout);
+    }
+    whisper_vad_free(vad);
+    whisper_free(model);
+    return 0;
+}

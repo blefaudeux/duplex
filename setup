@@ -1,0 +1,65 @@
+#!/bin/bash
+# Online bootstrap for Ubuntu 26.04. Nothing is installed system-wide.
+set -euo pipefail
+cd "$(dirname "$0")"
+root=$PWD/.local
+mkdir -p "$root/downloads"
+export UV_CACHE_DIR="$root/uv-cache"
+if ! command -v cmake >/dev/null; then
+    uv venv --allow-existing --python /usr/bin/python3 "$root/build-tools"
+    uv pip install --python "$root/build-tools/bin/python" cmake==3.31.6
+    export PATH="$root/build-tools/bin:$PATH"
+fi
+
+rev=c331e9ca30b539cb5104150cabd654b6d6cd011c
+if [[ ! -d "$root/whisper/.git" ]]; then
+    git init -q "$root/whisper"
+    git -C "$root/whisper" remote add origin https://github.com/ggml-org/whisper.cpp.git
+fi
+if [[ $(git -C "$root/whisper" rev-parse --verify HEAD 2>/dev/null || true) != "$rev" ]]; then
+    git -C "$root/whisper" fetch --depth 1 origin "$rev"
+    git -C "$root/whisper" checkout --detach "$rev"
+fi
+
+download() {
+    local url=$1 file=$2 sha=$3
+    if [[ -f $file ]] && echo "$sha  $file" | sha256sum --check --status; then return; fi
+    curl -q --fail --location --retry 4 --connect-timeout 20 --progress-bar "$url" -o "$file.part"
+    echo "$sha  $file.part" | sha256sum --check
+    mv "$file.part" "$file"
+}
+
+model() {
+    local repo=$1 file=$2 metadata sha revision
+    metadata=$(curl -q -fsSL --retry 4 "https://huggingface.co/api/models/$repo?blobs=true")
+    read -r sha revision < <(/usr/bin/python3 -c '
+import json,sys
+m=json.load(sys.stdin)
+print(next(f["lfs"]["sha256"] for f in m["siblings"] if f["rfilename"]==sys.argv[1]),m["sha"])' "$file" <<< "$metadata")
+    download "https://huggingface.co/$repo/resolve/$revision/$file" "$root/$file" "$sha"
+}
+
+build() {
+    cmake -S . -B "$root/$1" -DCMAKE_BUILD_TYPE=Release -DWHISPER_VITISAI="$2" \
+      -DFlexmlRT_DIR="$root/flexmlrt/share/cmake/FlexmlRT"
+    cmake --build "$root/$1" --target worker --parallel 4
+}
+
+model ggerganov/whisper.cpp ggml-small.bin
+model ggml-org/whisper-vad ggml-silero-v6.2.0.bin
+build cpu OFF
+if [[ ${1:-} == --cpu ]]; then exit 0; fi
+
+download https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/deps/flexmlrt-1.8.0-linux.tar.gz \
+   "$root/downloads/flexmlrt-1.8.0-linux.tar.gz" 18e7cc6d6069c12d49e4d74129ce86ed2e6374cfa6e034a0b04cd8f4d34caa34
+tar -xzf "$root/downloads/flexmlrt-1.8.0-linux.tar.gz" -C "$root"
+xrt() {
+    local file=${1}_2.21.75+dfsg-4_amd64.deb
+    download "https://archive.ubuntu.com/ubuntu/pool/universe/x/xrt/$file" "$root/downloads/$file" "$2"
+    dpkg-deb -x "$root/downloads/$file" "$root/xrt"
+}
+xrt libxrt2 34657125da1d716883ea6d1ed9755db3f61ced1664fbc682f7749cc3169f35af
+xrt libxrt-npu2 6c641f0646b5098c9131771b8de82fe5c7a5c27b2bfa7cd4ae0b2a867d418083
+export LD_LIBRARY_PATH="$root/flexmlrt/lib:$root/xrt/usr/lib/x86_64-linux-gnu"
+model amd/whisper-small-onnx-npu ggml-small-encoder-vitisai.rai
+build npu ON
