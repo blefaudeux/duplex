@@ -12,6 +12,8 @@ cd ~/Git/duplex
 ./duplex record
 ```
 
+For NPU recording on Ubuntu sessions with a low locked-memory limit, use [the NPU launcher](#amd-locked-memory-limit).
+
 Wait for both **Microphone connected** and **Speakers connected**. Press **Ctrl+C** once to finish. Duplex processes pending speech before printing the final path. Open the new file in `transcripts/`. It looks like this.
 
 > **00:00:02 · Microphone**
@@ -56,6 +58,19 @@ cd ~/Git/duplex
 - `./setup --cpu` skips the AMD build and downloads. Use `--backend cpu` to force CPU on a checkout that already has AMD support.
 - `Cargo.lock` pins Rust dependencies. `pyproject.toml`, `.python-version` and `uv.lock` pin the build tools. Setup uses `uv sync --managed-python --locked` with a checkout-local Python installation. CMake runs from `.venv`. AMD FlexML links against the Python 3.12 shared library. Recording requires no activation or uv invocation.
 - Setup pins the [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/c331e9ca30b539cb5104150cabd654b6d6cd011c) source revision and verifies SHA-256 hashes for [Whisper small](https://huggingface.co/ggerganov/whisper.cpp), [Silero VAD](https://huggingface.co/ggml-org/whisper-vad), the [AMD encoder](https://huggingface.co/amd/whisper-small-onnx-npu), [FlexML](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/deps) and Ubuntu XRT packages. Downloaded artifacts and caches are ignored by Git.
+
+## AMD locked-memory limit
+
+On this Ryzen AI laptop the driver requests a locked 64 MiB mapping while the desktop session allows 8 MiB. A low limit can cause FlexML to report `mmap(... len=67108864 ... flags=8209 ...) failed (err=-11)`. Check your session with `ulimit -l` (KiB). For a temporary limit, use the included launcher from the checkout.
+
+```bash
+./duplex-npu check
+./duplex-npu record
+```
+
+The launcher runs in strict NPU mode. It permits up to 1 GiB of locked memory for the new process and its children. The limit is a ceiling and does not reserve 1 GiB. If your hard limit is lower, it asks for sudo to run only `/usr/bin/prlimit` on its own PID. Duplex runs as your normal user. The limit expires with the process tree. There are no changes to login settings, kernel drivers or other sessions. Never run the recorder itself with sudo.
+
+The regular `./duplex` command never raises limits or asks for administrator privileges. It uses CPU automatically when the NPU is unavailable. Use `./duplex check --backend cpu` for a CPU-only test.
 
 ## Hardware and privacy
 
