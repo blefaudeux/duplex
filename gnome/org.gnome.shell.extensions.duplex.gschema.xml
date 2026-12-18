@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.duplex" path="/org/gnome/shell/extensions/duplex/">
+    <key name="model" type="s">
+      <choices>
+        <choice value="small"/>
+        <choice value="large-v3-turbo"/>
+      </choices>
+      <default>'small'</default>
+      <summary>Whisper model for the next recording</summary>
+    </key>
+    <key name="language" type="s">
+      <default>'auto'</default>
+      <summary>Whisper language code or auto for detection</summary>
+    </key>
+  </schema>
+</schemalist>

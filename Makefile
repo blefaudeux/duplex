@@ -37,7 +37,7 @@ extension:
 	bash gnome/pack.sh "$(BACKEND)"
 
 install-extension: extension
-	@if [[ "$(BACKEND)" == cpu ]]; then ./setup --cpu; else ./setup; fi
+	@if [[ "$(BACKEND)" == cpu ]]; then ./setup --cpu --turbo; else ./setup --turbo; fi
 	gnome-extensions install --force "$(EXTENSION_ZIP)"
 	@gnome-extensions enable "$(EXTENSION_UUID)" || echo 'Enable Duplex in Extensions after signing in again.'
 	@echo 'If the button is missing or you updated Duplex, log out and back in.'

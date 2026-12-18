@@ -13,7 +13,7 @@ esac
 mkdir -p "$dest"
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
-cp gnome/metadata.json gnome/extension.js "$stage/"
+cp gnome/metadata.json gnome/extension.js gnome/*.gschema.xml "$stage/"
 /usr/bin/python3 -c 'import json,sys; print("export const launcher = " + json.dumps(sys.argv[1:]) + ";")' \
     "${command[@]}" >"$stage/checkout.js"
-gnome-extensions pack --force --extra-source=checkout.js --out-dir="$dest" "$stage"
+gnome-extensions pack --force --schema=org.gnome.shell.extensions.duplex.gschema.xml --extra-source=checkout.js --out-dir="$dest" "$stage"

@@ -36,7 +36,7 @@ bash gnome/pack.sh "$backend" "$tmp" "$root"
 export SHELL_BACKGROUND_IMAGE=/usr/share/pixmaps/debian-logo.png
 export GDK_BACKEND=wayland GTK_A11Y=none
 log="$tmp/gnome-shell.log"
-timeout 30 dbus-run-session --config-file="$PWD/tests/panel-bus.conf" -- \
+timeout 45 dbus-run-session --config-file="$PWD/tests/panel-bus.conf" -- \
     gnome-shell-test-tool --headless \
     --extension "$tmp/duplex@blefaudeux.github.io.shell-extension.zip" "$PWD/tests/panel.js" \
     >"$log" 2>&1 || {
@@ -61,4 +61,4 @@ for file in "${files[@]}"; do
     fi
 done
 if [[ ${VERBOSE:-0} == 1 ]]; then cat "$log"; fi
-echo "PASS  ${backend^^} panel — startup recovery, stop and save, disable while recording"
+echo "PASS  ${backend^^} panel — model and language, startup recovery, stop and save, disable"

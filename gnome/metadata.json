@@ -5,6 +5,7 @@
     "shell-version": [
         "50"
     ],
-    "version": 1,
-    "url": "https://github.com/blefaudeux/duplex"
+    "version": 2,
+    "url": "https://github.com/blefaudeux/duplex",
+    "settings-schema": "org.gnome.shell.extensions.duplex"
 }

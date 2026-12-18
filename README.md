@@ -4,7 +4,7 @@ Duplex transcribes the microphone and the audio going to your speakers or headph
 
 ## Install the GNOME button
 
-The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the same local Rust recorder as the CLI. You can install it as your desktop user. The first build needs internet access and several GB of free space. Recording works offline.
+The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the same local Rust recorder as the CLI. You can install it as your desktop user. The first build needs internet access and several GB of free space. The extension installer prepares both [Whisper models](#choose-a-whisper-model), reusing previously verified downloads. Recording and changing settings work offline.
 
 **Already set up Duplex?** Run `make install-extension` in the checkout to rebuild the recorder and install the NPU button. Use `make install-extension BACKEND=cpu` for a CPU-only installation.
 
@@ -30,9 +30,17 @@ The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the sam
    | Compatible AMD Ryzen AI NPU with access to `/dev/accel/accel0` | `make install-extension` | `./duplex-npu check` |
    | Other x86-64 CPU or no working AMD driver | `make install-extension BACKEND=cpu` | `./duplex check --backend cpu` |
 
-   The NPU build was tested on Ryzen AI 7 PRO 450. It requires the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
+   The Small NPU profile was tested on Ryzen AI 7 PRO 450. It requires the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
 
 4. Look for a microphone in the top bar. If it is missing, log out and back in, then run `gnome-extensions enable duplex@blefaudeux.github.io`. Check `gnome-extensions info duplex@blefaudeux.github.io` if it still does not appear. Make sure user extensions are enabled.
+
+### Choose the model and language
+
+Click **Small · Auto ▾** next to the microphone. The microphone itself still starts or stops recording with one click.
+
+- **Small · Efficient** is the default. **Large v3 Turbo · High quality** uses a bigger encoder. Check its speed with `make benchmark` before using it on a live call. On CPU, start with Small because Turbo can fall behind real time.
+- Pick **Detect automatically**, **English**, **French**, or open **More languages** for the alphabetical list. If the meeting uses one language, choosing it avoids an extra language detection pass. Cantonese requires Turbo. Switching from Cantonese to Small resets the language to automatic.
+- The panel shows the selection for the next recording, for example **Turbo · FR**. GNOME saves both choices locally. Changing them while recording leaves the active session untouched. The Markdown header records the model, backend and language setting used for that session.
 
 ### Record from the panel
 
@@ -45,7 +53,7 @@ The extension always writes to `~/Documents`. The CLI keeps its own default of `
 ### Update, move or remove
 
 - Stop recording before updates. Run `git pull --ff-only` and repeat your chosen install command. Log out and back in to reload changed extension code or switch backends.
-- Keep the checkout in place. The extension stores its absolute path. On another machine, clone and build there. The ZIP from `make extension` contains only the GNOME code and launcher arguments. The binaries and models stay in the checkout.
+- Keep the checkout in place. The extension stores its absolute path. On another machine, clone and build there. The ZIP from `make extension` contains the GNOME code, the settings schema and launcher arguments. The binaries and models stay in the checkout.
 - Run `make uninstall-extension` to remove the panel button. The checkout and saved Markdown files are preserved.
 
 ## Record from a terminal
@@ -189,7 +197,7 @@ make integration
 
 Run `make test-extension` as your normal desktop user. It checks both launcher configurations with a simulated recorder. It needs no administrator privileges, audio input or NPU access. For a real hardware check, use `./duplex-npu check` as described [above](#amd-locked-memory-limit).
 
-The test starts a temporary GNOME Shell with a virtual monitor for each package. A virtual pointer clicks the actual button. The first launch deliberately fails to check recovery, then the test verifies that stopping or disabling the extension finishes the transcript. The test shell disables calendar events and uses a private D-Bus without service activation.
+The test starts a temporary GNOME Shell with a virtual monitor for each package. A virtual pointer clicks the actual button, selects both models and multiple languages, and verifies that preferences survive re-enabling the extension. The first simulated recording deliberately fails to check recovery, then the test verifies that stopping or disabling the extension finishes the transcript. The test shell disables calendar events and uses a private D-Bus without service activation.
 
 The default output shows one result per package. A failed panel run prints the captured GNOME log automatically. Run `make test-extension VERBOSE=1` for full logs on success too. Wayland, X11 and graphics messages come from the virtual desktop. Warnings about missing desktop services are expected in the isolated session. Normal recording uses your existing desktop.
 

@@ -7,8 +7,18 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {launcher} from './checkout.js';
+
+// Whisper language codes supported by the pinned whisper.cpp revision.
+// Auto, English and French are displayed directly in the main menu.
+const OTHER_LANGUAGES = [
+    'zh de es ru ko ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da',
+    'hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu',
+    'is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi',
+    'lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue',
+].join(' ').split(' ');
 
 export default class DuplexExtension extends Extension {
     enable() {
@@ -32,7 +42,69 @@ export default class DuplexExtension extends Extension {
             return Clutter.EVENT_STOP;
         });
         this._idle();
+        this._buildOptions();
         Main.panel.addToStatusArea(this.uuid, this._button);
+    }
+
+    _buildOptions() {
+        this._settings = this.getSettings();
+        this._options = new PanelMenu.Button(0.5, 'Duplex model and language');
+        const box = new St.BoxLayout({style: 'spacing: 3px;'});
+        this._summary = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(this._summary);
+        box.add_child(new St.Icon({icon_name: 'pan-down-symbolic', icon_size: 12}));
+        this._options.add_child(box);
+
+        const {menu} = this._options;
+        this._choices = {model: new Map(), language: new Map()};
+        const choice = (parent, key, value, title) => {
+            const item = parent.addAction(title, () => {
+                if (key === 'model' && value === 'small' &&
+                    this._settings.get_string('language') === 'yue')
+                    this._settings.set_string('language', 'auto');
+                this._settings.set_string(key, value);
+            });
+            this._choices[key].set(value, item);
+        };
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Model for next recording'));
+        choice(menu, 'model', 'small', 'Small  ·  Efficient');
+        choice(menu, 'model', 'large-v3-turbo', 'Large v3 Turbo  ·  High quality');
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Spoken language'));
+        choice(menu, 'language', 'auto', 'Detect automatically');
+        choice(menu, 'language', 'en', 'English');
+        choice(menu, 'language', 'fr', 'French');
+        this._more = new PopupMenu.PopupSubMenuMenuItem('More languages');
+        menu.addMenuItem(this._more);
+        const names = new Intl.DisplayNames(['en'], {type: 'language'});
+        const languages = OTHER_LANGUAGES.map(code => [code, names.of(code)]);
+        languages.sort((a, b) => a[1].localeCompare(b[1]));
+        for (const [code, name] of languages)
+            choice(this._more.menu, 'language', code, name);
+
+        this._changedId = this._settings.connect('changed', () => this._syncOptions());
+        this._syncOptions();
+        Main.panel.addToStatusArea(`${this.uuid}-options`, this._options);
+    }
+
+    _syncOptions() {
+        const model = this._settings.get_string('model');
+        const language = this._settings.get_string('language');
+        const turbo = model === 'large-v3-turbo';
+        this._choices.language.get('yue').visible = turbo;
+        for (const [key, items] of Object.entries(this._choices)) {
+            const selected = this._settings.get_string(key);
+            for (const [id, item] of items) {
+                item.setOrnament(id === selected
+                    ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NO_DOT);
+            }
+        }
+        const current = this._choices.language.get(language)?.label.text;
+        this._more.label.text = OTHER_LANGUAGES.includes(language)
+            ? `More languages · ${current}` : 'More languages';
+        const tag = language === 'auto' ? 'Auto' : language.toUpperCase();
+        this._summary.text = `${turbo ? 'Turbo' : 'Small'} · ${tag}`;
+        this._options.accessible_name = `Duplex settings for next recording, ${model}, ${current}`;
     }
 
     _display(icon, label, name, recording = false) {
@@ -67,7 +139,8 @@ export default class DuplexExtension extends Extension {
             // Fixed argv, no shell interpolation. The launcher execs the recorder
             // in the same process, so SIGINT reaches only this recording.
             const child = Gio.Subprocess.new(
-                [...launcher, 'record', '--output', path],
+                [...launcher, 'record', '--model', this._settings.get_string('model'),
+                    '--language', this._settings.get_string('language'), '--output', path],
                 Gio.SubprocessFlags.STDERR_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE);
             const session = {
                 child, path, connected: new Set(), stopping: false, lastLine: '',
@@ -159,6 +232,9 @@ export default class DuplexExtension extends Extension {
         this._stop();
         this._session = null;
         this._clearTimer();
+        this._settings.disconnect(this._changedId);
+        this._options.destroy();
+        this._settings = this._options = this._summary = this._choices = this._more = null;
         this._button.destroy();
         this._button = this._label = this._icon = null;
     }

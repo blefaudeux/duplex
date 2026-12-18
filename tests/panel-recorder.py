@@ -5,11 +5,22 @@ import signal
 import sys
 import time
 
-if Path(sys.argv[0]).name == "duplex-npu":
-    assert sys.argv[1:-1] == ["--desktop", "record", "--output"]
-else:
-    assert sys.argv[1:-1] == ["--backend", "cpu", "record", "--output"]
 path = Path(sys.argv[-1])
+if Path(sys.argv[0]).name == "duplex-npu":
+    prefix = ["--desktop"]
+else:
+    prefix = ["--backend", "cpu"]
+# The first attempt uses defaults, the next starts Turbo in French, then
+# a mid-recording preference change applies only to the following launch.
+if not path.parent.exists():
+    model, language = "small", "auto"
+elif not list(path.parent.glob("Duplex-*.md")):
+    model, language = "large-v3-turbo", "fr"
+else:
+    model, language = "small", "en"
+assert sys.argv[1:-1] == prefix + [
+    "record", "--model", model, "--language", language, "--output"
+]
 assert path.parent == Path.home() / "Documents"
 assert path.match("Duplex-*.md")
 # Fail the first startup, as if the user declined authentication.
