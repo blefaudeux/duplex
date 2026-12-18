@@ -38,7 +38,7 @@ The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the sam
 
 Get consent first. Click the microphone, approve the graphical memory-limit request if needed, and wait for **a red stop icon and timer**. The timer starts when both audio routes connect. Click again to stop. Wait for **Saving…** to finish before logging out. A notification shows the saved file, for example `~/Documents/Duplex-2026-12-18_14-30-00.md`. Disabling the extension, including when GNOME disables it at screen lock, requests a stop. Unlocking does not restart recording.
 
-The NPU button uses strict NPU mode. On systems with a low hard limit, the desktop may ask for authorization on each start. Only `/usr/bin/prlimit` runs through `pkexec` to change the launcher's temporary [locked-memory limit](#amd-locked-memory-limit). The recorder runs as you. Canceling authorization prevents capture. CPU mode needs no such authorization.
+The NPU button uses strict NPU mode. On systems with a low hard limit, the desktop may ask for authorization on each start. Only `/usr/bin/prlimit` runs through `pkexec` to change the launcher's temporary [locked-memory limit](#amd-locked-memory-limit). The recorder runs as you. Canceling authorization prevents capture. CPU mode needs no such authorization. To avoid repeat prompts, see [one-time NPU setup](#use-the-npu-without-repeated-password-prompts).
 
 The extension always writes to `~/Documents`. The CLI keeps its own default of `transcripts/` inside the checkout. If you have enabled file synchronization for Documents, your sync service may upload files independently of Duplex.
 
@@ -119,6 +119,37 @@ On this Ryzen AI laptop the driver requests a locked 64 MiB mapping while the de
 The launcher runs in strict NPU mode. It permits up to 1 GiB of locked memory for the new process and its children. The limit is a ceiling and does not reserve 1 GiB. If your hard limit is lower, it asks for sudo to run only `/usr/bin/prlimit` on its own PID. Duplex runs as your normal user. The limit expires with the process tree. There are no changes to login settings, kernel drivers or other sessions. Never run the recorder itself with sudo.
 
 The regular `./duplex` command never raises limits or asks for administrator privileges. It uses CPU automatically when the NPU is unavailable. Use `./duplex check --backend cpu` for a CPU-only test.
+
+### Use the NPU without repeated password prompts
+
+On Ubuntu, you can give your account a higher **hard** locked-memory limit once. The GNOME button and `./duplex-npu` then raise the **soft** limit for each run without asking for authorization. No rebuild or extension reinstall is needed.
+
+1. In Bash, run `ulimit -Hl` as your normal desktop user. If it prints `1048576` or higher, or `unlimited`, skip to verification. This setting only helps if you already have read/write access to `/dev/accel/accel0`.
+
+2. If the limit is lower, create a [PAM limits rule](https://man7.org/linux/man-pages/man5/limits.conf.5.html) for your login. The command uses your current username and requires administrator access once. If `/etc/security/limits.d/90-duplex.conf` already contains this rule for your username, skip to step 3.
+
+   ```bash
+   printf '%s hard memlock 1048576\n' "$(id -un)" | sudo tee -a /etc/security/limits.d/90-duplex.conf
+   ```
+
+   The value is 1 GiB in KiB. It reserves no memory. Other processes running as your user can also raise their own soft limit up to this ceiling.
+
+3. **Reboot** so both the login session and the [systemd user manager](https://manpages.ubuntu.com/manpages/resolute/man5/systemd.exec.5.html) pick up the rule. Opening a new terminal alone may leave the old limit in effect.
+
+**Verify** from the checkout in a fresh desktop session.
+
+```bash
+ulimit -Hl
+./duplex-npu check
+```
+
+Expect a hard limit of at least `1048576` KiB or `unlimited`, followed by a successful NPU speech and silence check without a password prompt. The shell's soft limit (`ulimit -Sl`) can still show `8192` KiB. Use the launcher for this check because the plain `./duplex` binary leaves the soft limit unchanged.
+
+**Undo** the change by removing the dedicated file you created and rebooting. If you edited an existing file, remove only the line you added.
+
+```bash
+sudo rm /etc/security/limits.d/90-duplex.conf
+```
 
 ## Hardware and privacy
 
