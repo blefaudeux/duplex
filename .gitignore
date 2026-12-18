@@ -1,0 +1,5 @@
+/.local/
+/transcripts/
+__pycache__/
+*.wav
+*.pcm
