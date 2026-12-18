@@ -1,4 +1,4 @@
-use crate::{Backend, RATE};
+use crate::{Backend, Model, RATE};
 use anyhow::{Context, Result, bail, ensure};
 use std::{fs::File, io::Write, path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -10,6 +10,7 @@ use tokio::{
 pub struct Decoder {
     pub active: Backend,
     requested: Backend,
+    model: Model,
     worker: Child,
     replies: Lines<BufReader<ChildStdout>>,
     language: String,
@@ -41,27 +42,52 @@ impl Segment {
 type Speech = Vec<Segment>;
 
 impl Decoder {
-    pub async fn new(requested: Backend, language: &str) -> Result<Self> {
+    pub async fn new(requested: Backend, model: Model, language: &str) -> Result<Self> {
+        ensure!(
+            Path::new(&model.weights()).is_file(),
+            "Missing {}. Run ./setup{} or select an installed model.",
+            model.weights(),
+            if model == Model::Turbo {
+                " --turbo"
+            } else {
+                ""
+            }
+        );
         let first = if requested == Backend::Auto {
             Backend::Npu
         } else {
             requested
         };
-        match Self::start(first, requested, language).await {
+        match Self::start(first, requested, model, language).await {
             Err(e) if requested == Backend::Auto => {
                 eprintln!("NPU unavailable ({e:#}). Using local CPU.");
-                Self::start(Backend::Cpu, requested, language).await
+                Self::start(Backend::Cpu, requested, model, language).await
             }
             result => result,
         }
     }
 
-    async fn start(active: Backend, requested: Backend, language: &str) -> Result<Self> {
+    async fn start(
+        active: Backend,
+        requested: Backend,
+        model: Model,
+        language: &str,
+    ) -> Result<Self> {
         let name = active.name();
         let log = format!("{name}-worker.log");
         let binary = Path::new(name).join("worker");
         let mut cmd = Command::new(&binary);
         if active == Backend::Npu {
+            ensure!(
+                Path::new(&model.encoder()).is_file(),
+                "Missing {}. Run ./setup{} for NPU support.",
+                model.encoder(),
+                if model == Model::Turbo {
+                    " --turbo"
+                } else {
+                    ""
+                }
+            );
             File::options()
                 .read(true)
                 .write(true)
@@ -80,7 +106,8 @@ impl Decoder {
         }
         let mut diagnostics = File::create(&log)?;
         let mut worker = cmd
-            .args(["ggml-small.bin", "ggml-silero-v6.2.0.bin", language])
+            .arg(model.weights())
+            .args(["ggml-silero-v6.2.0.bin", language])
             .env_remove("OVERRIDE_VITISAI_MODEL_PATH")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -108,6 +135,7 @@ impl Decoder {
         Ok(Self {
             active,
             requested,
+            model,
             worker,
             replies,
             language: language.into(),
@@ -155,7 +183,7 @@ impl Decoder {
                 };
                 eprintln!("{err:#}. Retrying the same audio on {}.", retry.name());
                 let _ = self.worker.kill().await;
-                *self = Self::start(retry, self.requested, &self.language).await?;
+                *self = Self::start(retry, self.requested, self.model, &self.language).await?;
                 self.timed(pcm).await
             }
         }
@@ -182,7 +210,8 @@ pub async fn check(decoder: &mut Decoder) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "{} encoder · {:.1}s speech in {elapsed:.2}s\n{text}",
+        "Whisper {} · {} encoder · {:.1}s speech in {elapsed:.2}s\n{text}",
+        decoder.model.name(),
         decoder.active.name(),
         crate::duration_ms(pcm.len()) as f64 / 1000.
     );

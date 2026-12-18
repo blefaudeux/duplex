@@ -6,7 +6,15 @@ root=$PWD/.local
 mkdir -p "$root/downloads"
 export UV_CACHE_DIR="$root/uv-cache" UV_PYTHON_INSTALL_DIR="$root/python"
 export CARGO_HOME="$root/cargo"
-if [[ ${1:-} != "" && $1 != --cpu ]]; then echo "usage: ./setup [--cpu]" >&2; exit 2; fi
+cpu_only=false
+turbo=false
+for opt in "$@"; do
+    case "$opt" in
+        --cpu) cpu_only=true ;;
+        --turbo) turbo=true ;;
+        *) echo "usage: ./setup [--cpu] [--turbo]" >&2; exit 2 ;;
+    esac
+done
 for cmd in uv cargo git curl g++ make dpkg-deb pw-record wpctl; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See README.md" >&2; exit 1; }
 done
@@ -44,10 +52,13 @@ build() {
 
 model ggerganov/whisper.cpp 5359861c739e955e79d9a303bcbc70fb988958b1 ggml-small.bin 1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
 model ggml-org/whisper-vad 9ffd54a1e1ee413ddf265af9913beaf518d1639b ggml-silero-v6.2.0.bin 2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987
+if "$turbo"; then
+    model ggerganov/whisper.cpp fb5ed9369c26eaf08392504d8446da431e0fffb9 ggml-large-v3-turbo.bin 1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69
+fi
 build cpu OFF
 install -m755 target/release/duplex "$root/duplex.new"
 mv "$root/duplex.new" ./duplex
-if [[ ${1:-} == --cpu ]]; then exit 0; fi
+if "$cpu_only"; then exit 0; fi
 
 download https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/deps/flexmlrt-1.8.0-linux.tar.gz \
    "$root/downloads/flexmlrt-1.8.0-linux.tar.gz" 18e7cc6d6069c12d49e4d74129ce86ed2e6374cfa6e034a0b04cd8f4d34caa34
@@ -63,4 +74,7 @@ xrt libxrt-npu2 6c641f0646b5098c9131771b8de82fe5c7a5c27b2bfa7cd4ae0b2a867d418083
 ln -sfn libxrt_coreutil.so.2 "$root/xrt/usr/lib/x86_64-linux-gnu/libxrt_coreutil.so"
 export LD_LIBRARY_PATH="$root/flexmlrt/lib:$root/xrt/usr/lib/x86_64-linux-gnu:$root/python/cpython-3.12-linux-x86_64-gnu/lib"
 model amd/whisper-small-onnx-npu 066b086723c5da7f18d4838e88448ec81321fd81 ggml-small-encoder-vitisai.rai 03ee01732e2b6c46ebf3f5913703368b91eb3aef838b95babdc5a3ac98e1f161
+if "$turbo"; then
+    model amd/whisper-large-turbo-onnx-npu 149424fe9377d71dfbd474dddb2aa47bb53076db ggml-large-v3-turbo-encoder-vitisai.rai c73bbabc7210ccc64376e81bbffb5b397b6b4ff5f5020d5cca90ed815c6708d0
+fi
 build npu ON

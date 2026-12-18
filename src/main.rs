@@ -39,6 +39,30 @@ impl Backend {
         }
     }
 }
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
+enum Model {
+    Small,
+    #[value(name = "large-v3-turbo", alias = "turbo")]
+    Turbo,
+}
+
+impl Model {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Turbo => "large-v3-turbo",
+        }
+    }
+
+    fn weights(self) -> String {
+        format!("ggml-{}.bin", self.name())
+    }
+
+    fn encoder(self) -> String {
+        format!("ggml-{}-encoder-vitisai.rai", self.name())
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Action {
     Record,
@@ -55,7 +79,10 @@ struct Args {
     /// Auto tries the AMD NPU first and retries failed speech on CPU.
     #[arg(long, value_enum, default_value = "auto")]
     backend: Backend,
-    /// Two-letter Whisper language code, e.g. en or fr.
+    /// Local Whisper model. "turbo" is short for large-v3-turbo.
+    #[arg(long, value_enum, default_value = "small")]
+    model: Model,
+    /// Whisper language code, e.g. en or fr, or auto for detection.
     #[arg(long, default_value = "auto")]
     language: String,
     /// Microphone PipeWire node name or serial.
@@ -273,13 +300,18 @@ async fn main() -> Result<()> {
                 && args.language.bytes().all(|c| c.is_ascii_lowercase())),
         "use a language code such as en or fr"
     );
+    ensure!(
+        args.model == Model::Turbo || args.language != "yue",
+        "Cantonese (yue) requires --model large-v3-turbo"
+    );
     let exe = std::env::current_exe()?;
     let root = exe.parent().context("missing installation directory")?;
     let output = args.output.as_ref().map(std::path::absolute).transpose()?;
     std::env::set_current_dir(root.join(".local")).context("run ./setup first")?;
-    let mut decoder = Decoder::new(args.backend, &args.language).await?;
+    let mut decoder = Decoder::new(args.backend, args.model, &args.language).await?;
     eprintln!(
-        "Loaded {} encoder. Offline mode enabled.",
+        "Loaded Whisper {} on the {} encoder. Offline mode enabled.",
+        args.model.name(),
         decoder.active.name().to_uppercase()
     );
     if matches!(args.action, Action::Check) {
@@ -296,8 +328,9 @@ async fn main() -> Result<()> {
     append(
         &mut file,
         &format!(
-            "# Meeting · {}\n\nWhisper small · {} encoder · {}",
+            "# Meeting · {}\n\nWhisper {} · {} encoder · {}",
             now.format("%F %T %:z"),
+            args.model.name(),
             decoder.active.name().to_uppercase(),
             args.language
         ),
@@ -327,6 +360,34 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_selection() {
+        let defaults = Args::try_parse_from(["duplex"]).unwrap();
+        assert_eq!(defaults.model, Model::Small);
+        assert_eq!(defaults.language, "auto");
+        for name in ["turbo", "large-v3-turbo"] {
+            let args = Args::try_parse_from([
+                "duplex",
+                "--backend",
+                "npu",
+                "record",
+                "--model",
+                name,
+                "--language",
+                "fr",
+            ])
+            .unwrap();
+            assert_eq!(args.model, Model::Turbo);
+            assert_eq!(args.model.weights(), "ggml-large-v3-turbo.bin");
+            assert_eq!(
+                args.model.encoder(),
+                "ggml-large-v3-turbo-encoder-vitisai.rai"
+            );
+            assert_eq!(args.language, "fr");
+        }
+        assert!(Args::try_parse_from(["duplex", "--model", "../invalid"]).is_err());
+    }
     fn speech(source: Source, end: u64, text: &str) -> Entry {
         Entry::Speech {
             source,

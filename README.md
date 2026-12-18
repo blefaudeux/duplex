@@ -107,6 +107,20 @@ cd ~/Git/duplex
 - `Cargo.lock` pins Rust dependencies. `pyproject.toml`, `.python-version` and `uv.lock` pin the build tools. Setup uses `uv sync --managed-python --locked` with a checkout-local Python installation. CMake runs from `.venv`. AMD FlexML links against the Python 3.12 shared library. Recording requires no activation or uv invocation.
 - Setup pins the [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/c331e9ca30b539cb5104150cabd654b6d6cd011c) source revision and verifies SHA-256 hashes for [Whisper small](https://huggingface.co/ggerganov/whisper.cpp), [Silero VAD](https://huggingface.co/ggml-org/whisper-vad), the [AMD encoder](https://huggingface.co/amd/whisper-small-onnx-npu), [FlexML](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/deps) and Ubuntu XRT packages. Downloaded artifacts and caches are ignored by Git.
 
+## Choose a Whisper model
+
+Duplex defaults to Whisper Small. Run `./setup --turbo` to install Small and Large v3 Turbo together, or `./setup --cpu --turbo` for CPU only. The extra downloads are about 1.6 GB for the [Turbo weights](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-large-v3-turbo.bin) and 743 MB for the [AMD encoder](https://huggingface.co/amd/whisper-large-turbo-onnx-npu/commit/149424fe9377d71dfbd474dddb2aa47bb53076db). Setup verifies both SHA-256 checksums. No downloads happen during recording.
+
+```bash
+./setup --turbo
+make benchmark
+./duplex-npu record --model large-v3-turbo --language en
+```
+
+Use `--model small` for the efficient profile or `--model large-v3-turbo` (alias `turbo`) for high quality. Use `--language auto` for automatic detection or a Whisper language code such as `fr`. The chosen model is preserved on retries and recorded in the Markdown header.
+
+`make benchmark` checks both models on the NPU with the same English sample and silence. Use `make benchmark BACKEND=cpu` for CPU. This is a speed and basic recognition check. Compare accuracy on representative speech before choosing a default. If Turbo fails to load, select Small. Strict NPU mode never switches models or falls back to CPU.
+
 ## AMD locked-memory limit
 
 On this Ryzen AI laptop the driver requests a locked 64 MiB mapping while the desktop session allows 8 MiB. A low limit can cause FlexML to report `mmap(... len=67108864 ... flags=8209 ...) failed (err=-11)`. Check your session with `ulimit -l` (KiB). For a temporary limit, use the included launcher from the checkout.

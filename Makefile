@@ -49,3 +49,13 @@ test-extension:
 	@echo "Testing the GNOME panel with a simulated recorder (no audio or NPU access)"
 	@bash tests/panel.sh npu
 	@bash tests/panel.sh cpu
+
+.PHONY: benchmark
+benchmark:
+	@for model in small large-v3-turbo; do \
+		if [[ "$(BACKEND)" == cpu ]]; then \
+			./duplex check --backend cpu --model "$$model" --language en || exit 1; \
+		elif [[ "$(BACKEND)" == npu ]]; then \
+			./duplex-npu check --model "$$model" --language en || exit 1; \
+		else echo 'Use BACKEND=npu or BACKEND=cpu' >&2; exit 2; fi; \
+	done
