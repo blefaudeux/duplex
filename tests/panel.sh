@@ -17,6 +17,12 @@ export XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME=
 export LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
 unset DISPLAY WAYLAND_DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS
 mkdir -m 700 "$XDG_RUNTIME_DIR"
+# The stock date menu starts a calendar server even in a headless Shell.
+# Give only this test an empty event source without changing desktop settings.
+mkdir -p "$tmp/share/gnome-shell/modes"
+echo '{"parentMode":"user","showCalendarEvents":false,"components":[]}' >"$tmp/share/gnome-shell/modes/duplex-test.json"
+export XDG_DATA_DIRS="$tmp/share:/usr/local/share:/usr/share"
+export GNOME_SHELL_SESSION_MODE=duplex-test
 backend=${1:-npu}
 root="$tmp/checkout with spaces"
 mkdir "$root"
@@ -29,7 +35,8 @@ bash gnome/pack.sh "$backend" "$tmp" "$root"
 # Ubuntu may not ship the wallpapers referenced by GNOME's performance test.
 export SHELL_BACKGROUND_IMAGE=/usr/share/pixmaps/debian-logo.png
 export GDK_BACKEND=wayland GTK_A11Y=none
-timeout 30 dbus-run-session -- gnome-shell-test-tool --headless \
+timeout 30 dbus-run-session --config-file="$PWD/tests/panel-bus.conf" -- \
+    gnome-shell-test-tool --headless \
     --extension "$tmp/duplex@blefaudeux.github.io.shell-extension.zip" "$PWD/tests/panel.js"
 files=("$tmp"/Documents/Duplex-*.md)
 [[ ${#files[@]} == 2 ]]

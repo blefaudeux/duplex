@@ -4,6 +4,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 export async function run() {
+    if (Main.sessionMode.showCalendarEvents)
+        throw new Error('Expected the isolated test session with calendar events disabled');
     const uuid = 'duplex@blefaudeux.github.io';
     const button = Main.panel.statusArea[uuid];
     if (!button)

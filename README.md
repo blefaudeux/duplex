@@ -142,6 +142,6 @@ make integration
 
 `make test` runs Rust tests, rustfmt and Clippy.
 
-`make test-extension` uses GNOME 50’s `gnome-shell-test-tool` and `dbus-run-session` to test both packages in private headless sessions. It clicks the panel with a virtual pointer and checks startup failure, saving and disabling with a mock recorder. No audio devices or administrator access are needed.
+`make test-extension` uses GNOME 50’s `gnome-shell-test-tool` and `dbus-run-session` to test both packages in private headless sessions. It clicks the panel with a virtual pointer and checks startup failure, saving and disabling with a mock recorder. The test shell disables calendar events and runs on a private D-Bus without service activation. No audio devices or administrator access are needed.
 
 The integration test also needs `dbus-run-session` and `pgrep` from Ubuntu packages `dbus-daemon` and `procps`. It creates an isolated PipeWire server with virtual devices, feeds distinct phrases to the two routes, checks the Markdown and file mode, then tests worker loss and Ctrl+C during a short session. It never uses the live microphone or speakers.
