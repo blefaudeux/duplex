@@ -4,7 +4,9 @@ set -euo pipefail
 app="$(dirname "$(readlink -f "$0")")/duplex"
 if [[ ! -x "$app" ]]; then echo "Run ./setup first." >&2; exit 1; fi
 if (( EUID == 0 )); then echo "Run Duplex as your desktop user." >&2; exit 1; fi
+desktop=false
 case "${1:-}" in
+    --desktop) desktop=true; shift ;;
     --help|-h|--version|-V|devices) exec "$app" "$@" ;;
 esac
 if [[ ! -r /dev/accel/accel0 || ! -w /dev/accel/accel0 ]]; then
@@ -21,9 +23,19 @@ if [[ $soft != unlimited ]] && (( soft < target_kib )); then
     if [[ $hard == unlimited ]] || (( hard >= target_kib )); then
         ulimit -Sl "$target_kib"
     else
-        echo "Raising the locked-memory limit for this run only (sudo prlimit)." >&2
         bytes=$((target_kib * 1024))
-        sudo /usr/bin/prlimit --pid "$$" --memlock="$bytes:$bytes"
+        # The desktop has a graphical polkit agent and no terminal. Canceling
+        # authentication must exit before opening either audio stream.
+        if $desktop; then
+            # Keep our PID reserved until pkexec returns. A stop while the
+            # dialog is open must never start capture after a late approval.
+            trap 'exit 130' INT TERM HUP
+            /usr/bin/pkexec --disable-internal-agent /usr/bin/prlimit --pid "$$" --memlock="$bytes:$bytes"
+            trap - INT TERM HUP
+        else
+            echo "Raising the locked-memory limit for this run only (sudo prlimit)." >&2
+            sudo /usr/bin/prlimit --pid "$$" --memlock="$bytes:$bytes"
+        fi
     fi
 fi
 exec "$app" --backend npu "$@"

@@ -27,3 +27,24 @@ install: build
 
 uninstall:
 	@if [[ "$$(readlink "$(LINK)")" == "$(CURDIR)/duplex" ]]; then rm "$(LINK)"; fi
+
+BACKEND ?= npu
+EXTENSION_UUID := duplex@blefaudeux.github.io
+EXTENSION_ZIP := .local/extensions/$(EXTENSION_UUID).shell-extension.zip
+
+.PHONY: extension install-extension uninstall-extension test-extension
+extension:
+	bash gnome/pack.sh "$(BACKEND)"
+
+install-extension: extension
+	@if [[ "$(BACKEND)" == cpu ]]; then ./setup --cpu; else ./setup; fi
+	gnome-extensions install --force "$(EXTENSION_ZIP)"
+	@gnome-extensions enable "$(EXTENSION_UUID)" || echo 'Enable Duplex in Extensions after signing in again.'
+	@echo 'If the button is missing or you updated Duplex, log out and back in.'
+
+uninstall-extension:
+	gnome-extensions uninstall "$(EXTENSION_UUID)"
+
+test-extension:
+	bash tests/panel.sh npu
+	bash tests/panel.sh cpu

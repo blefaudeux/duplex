@@ -1,0 +1,10 @@
+{
+    "uuid": "duplex@blefaudeux.github.io",
+    "name": "Duplex",
+    "description": "Start and stop offline microphone and system audio transcription. Saves private Markdown files to ~/Documents using your local Duplex installation.",
+    "shell-version": [
+        "50"
+    ],
+    "version": 1,
+    "url": "https://github.com/blefaudeux/duplex"
+}

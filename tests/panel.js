@@ -1,0 +1,59 @@
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
+
+export async function run() {
+    const uuid = 'duplex@blefaudeux.github.io';
+    const button = Main.panel.statusArea[uuid];
+    if (!button)
+        throw new Error('Duplex failed to load');
+    const expect = async name => {
+        for (let i = 0; i < 80; i++) {
+            if (button.accessible_name === name)
+                return;
+            await Scripting.sleep(50);
+        }
+        throw new Error(`Expected "${name}", observed "${button.accessible_name}"`);
+    };
+    await expect('Start Duplex transcription');
+    const extension = Main.extensionManager.lookup(uuid).stateObj;
+    const seat = global.stage.context.get_backend().get_default_seat();
+    const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+    const click = async () => {
+        // Let the panel reallocate after a label change before aiming the pointer.
+        await Scripting.sleep(350);
+        const [x, y] = button.get_transformed_position();
+        const [width, height] = button.get_transformed_size();
+        pointer.notify_absolute_motion(GLib.get_monotonic_time(), x + width / 2, y + height / 2);
+        await Scripting.sleep(60);
+        pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.PRESSED);
+        pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.RELEASED);
+    };
+    // The test recorder rejects the first launch.
+    await click();
+    await expect('Cancel Duplex startup');
+    await expect('Start Duplex transcription');
+    await click();
+    await expect('Stop Duplex and save transcript');
+    const path = extension._session.path;
+    await Scripting.sleep(1600);
+    await click();
+    await expect('Finishing Duplex transcript');
+    await expect('Start Duplex transcription');
+    if (!GLib.file_test(path, GLib.FileTest.IS_REGULAR))
+        throw new Error('Missing transcript');
+    await click();
+    await expect('Stop Duplex and save transcript');
+    const secondPath = extension._session.path;
+    Main.extensionManager.disableExtension(uuid);
+    for (let i = 0; i < 80; i++) {
+        if (!Main.panel.statusArea[uuid] && GLib.file_test(secondPath, GLib.FileTest.IS_REGULAR)) {
+            console.log('Duplex panel test passed');
+            return;
+        }
+        await Scripting.sleep(50);
+    }
+    throw new Error('Disabling Duplex did not finish the transcript');
+}
+

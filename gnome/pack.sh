@@ -1,0 +1,19 @@
+#!/bin/bash
+# Package the path of this checkout. No models or recordings go in the ZIP.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+backend=${1:-npu}
+dest=${2:-"$PWD/.local/extensions"}
+root=${3:-"$PWD"}
+case "$backend" in
+    npu) command=("$root/duplex-npu" --desktop) ;;
+    cpu) command=("$root/duplex" --backend cpu) ;;
+    *) echo 'Use BACKEND=npu or BACKEND=cpu' >&2; exit 2 ;;
+esac
+mkdir -p "$dest"
+stage=$(mktemp -d)
+trap 'rm -r -- "$stage"' EXIT
+cp gnome/metadata.json gnome/extension.js "$stage/"
+/usr/bin/python3 -c 'import json,sys; print("export const launcher = " + json.dumps(sys.argv[1:]) + ";")' \
+    "${command[@]}" >"$stage/checkout.js"
+gnome-extensions pack --force --extra-source=checkout.js --out-dir="$dest" "$stage"

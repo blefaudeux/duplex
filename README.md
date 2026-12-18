@@ -2,7 +2,53 @@
 
 Duplex transcribes the microphone and the audio going to your speakers or headphones into a single timestamped Markdown file. The recorder is a Rust CLI for Ubuntu 26.04 x86-64 with PipeWire and WirePlumber. It prefers the AMD Ryzen AI NPU and can run fully offline after setup.
 
-## Start a meeting
+## Install the GNOME button
+
+The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the same local Rust recorder as the CLI. You can install it as your desktop user. The first build needs internet access and several GB of free space. Recording works offline.
+
+**Already set up Duplex?** Run `make install-extension` in the checkout to rebuild the recorder and install the NPU button. Use `make install-extension BACKEND=cpu` for a CPU-only installation.
+
+### Fresh machine
+
+1. Check `gnome-shell --version`. On a GNOME 50 desktop with PipeWire and WirePlumber, install the build and runtime packages.
+
+   ```bash
+   sudo apt install build-essential git curl ca-certificates libseccomp2 pipewire-bin wireplumber python3 pkexec util-linux
+   ```
+
+2. Install [Rust with Cargo](https://rustup.rs/) (Rust 1.88 or newer) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Open a fresh terminal and verify that `cargo --version`, `uv --version` and `gnome-extensions version` work. Clone into a permanent location.
+
+   ```bash
+   git clone https://github.com/blefaudeux/duplex.git ~/Git/duplex
+   cd ~/Git/duplex
+   ```
+
+3. Choose **one** installation below. Each command builds the app, packages the extension for this checkout, installs it for the current user and asks GNOME to enable it. Run the corresponding check to transcribe a bundled sample without opening a microphone.
+
+   | Hardware | Install | Verify |
+   | --- | --- | --- |
+   | Compatible AMD Ryzen AI NPU with access to `/dev/accel/accel0` | `make install-extension` | `./duplex-npu check` |
+   | Other x86-64 CPU or no working AMD driver | `make install-extension BACKEND=cpu` | `./duplex check --backend cpu` |
+
+   The NPU build was tested on Ryzen AI 7 PRO 450. It requires the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
+
+4. Look for a microphone in the top bar. If it is missing, log out and back in, then run `gnome-extensions enable duplex@blefaudeux.github.io`. Check `gnome-extensions info duplex@blefaudeux.github.io` if it still does not appear. Make sure user extensions are enabled.
+
+### Record from the panel
+
+Get consent first. Click the microphone, approve the graphical memory-limit request if needed, and wait for **a red stop icon and timer**. The timer starts when both audio routes connect. Click again to stop. Wait for **Saving…** to finish before logging out. A notification shows the saved file, for example `~/Documents/Duplex-2026-12-18_14-30-00.md`. Disabling the extension, including when GNOME disables it at screen lock, requests a stop. Unlocking does not restart recording.
+
+The NPU button uses strict NPU mode. On systems with a low hard limit, the desktop may ask for authorization on each start. Only `/usr/bin/prlimit` runs through `pkexec` to change the launcher's temporary [locked-memory limit](#amd-locked-memory-limit). The recorder runs as you. Canceling authorization prevents capture. CPU mode needs no such authorization.
+
+The extension always writes to `~/Documents`. The CLI keeps its own default of `transcripts/` inside the checkout. If you have enabled file synchronization for Documents, your sync service may upload files independently of Duplex.
+
+### Update, move or remove
+
+- Stop recording before updates. Run `git pull --ff-only` and repeat your chosen install command. Log out and back in to reload changed extension code or switch backends.
+- Keep the checkout in place. The extension stores its absolute path. On another machine, clone and build there. The ZIP from `make extension` contains only the GNOME code and launcher arguments. The binaries and models stay in the checkout.
+- Run `make uninstall-extension` to remove the panel button. The checkout and saved Markdown files are preserved.
+
+## Record from a terminal
 
 Get permission from participants first. The playback track includes all sound routed to the chosen output, including notifications and other apps.
 
@@ -88,9 +134,14 @@ After 15 seconds Duplex looks back five seconds for a pause of at least 300 ms. 
 
 ```bash
 make test
+make test-extension
 make integration
 ./duplex check --backend cpu
 ./duplex check --backend npu
 ```
 
-`make test` runs Rust tests, rustfmt and Clippy. The integration test also needs `dbus-run-session` and `pgrep` from Ubuntu packages `dbus-daemon` and `procps`. It creates an isolated PipeWire server with virtual devices, feeds distinct phrases to the two routes, checks the Markdown and file mode, then tests worker loss and Ctrl+C during a short session. It never uses the live microphone or speakers.
+`make test` runs Rust tests, rustfmt and Clippy.
+
+`make test-extension` uses GNOME 50’s `gnome-shell-test-tool` and `dbus-run-session` to test both packages in private headless sessions. It clicks the panel with a virtual pointer and checks startup failure, saving and disabling with a mock recorder. No audio devices or administrator access are needed.
+
+The integration test also needs `dbus-run-session` and `pgrep` from Ubuntu packages `dbus-daemon` and `procps`. It creates an isolated PipeWire server with virtual devices, feeds distinct phrases to the two routes, checks the Markdown and file mode, then tests worker loss and Ctrl+C during a short session. It never uses the live microphone or speakers.
