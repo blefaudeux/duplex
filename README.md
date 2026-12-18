@@ -22,6 +22,8 @@ Wait for both **Microphone connected** and **Speakers connected**. Press **Ctrl+
 > **00:00:06 · Speakers**
 > Can we start with the release date?
 
+Consecutive speech from one source shares a timestamp if the next segment starts within two seconds of the previous segment ending. Long turns get a paragraph break at the first segment after 30 seconds. A source change, longer pause or recording notice starts a new block. Text is synced to disk as it arrives.
+
 The labels identify audio routes. Duplex does not access your calendar or identify individuals.
 
 | What you want | Command |

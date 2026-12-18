@@ -78,20 +78,78 @@ fn timestamp(ms: u64) -> String {
 }
 
 fn append(file: &mut File, text: &str) -> Result<()> {
-    writeln!(file, "{text}\n")?;
+    write!(file, "{text}")?;
     file.sync_data()?;
     Ok(())
+}
+
+enum Entry {
+    Speech {
+        source: Source,
+        end: u64,
+        text: String,
+    },
+    Notice(String),
+}
+
+struct Turn {
+    source: Source,
+    end: u64,
+    paragraph_start: u64,
+}
+
+#[derive(Default)]
+struct Markdown {
+    turn: Option<Turn>,
+}
+
+impl Markdown {
+    // Emit only new bytes, even when a turn continues across capture windows.
+    fn render(&mut self, start: u64, entry: Entry) -> String {
+        const JOIN_MS: u64 = 2_000;
+        const PARAGRAPH_MS: u64 = 30_000;
+
+        match entry {
+            Entry::Notice(message) => {
+                self.turn = None;
+                format!("\n\n> {} · {message}", timestamp(start))
+            }
+            Entry::Speech { source, end, text } => {
+                if let Some(turn) = &mut self.turn
+                    && turn.source == source
+                    && start.saturating_sub(turn.end) <= JOIN_MS
+                {
+                    turn.end = turn.end.max(end);
+                    if start.saturating_sub(turn.paragraph_start) >= PARAGRAPH_MS {
+                        turn.paragraph_start = start;
+                        return format!("\n\n{text}");
+                    }
+                    return format!(" {text}");
+                }
+                self.turn = Some(Turn {
+                    source,
+                    end,
+                    paragraph_start: start,
+                });
+                format!(
+                    "\n\n**{} · {}**  \n{text}",
+                    timestamp(start),
+                    source.label()
+                )
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 struct Timeline {
     through: [u64; 2],
-    pending: Vec<(u64, String)>,
+    pending: Vec<(u64, Entry)>,
 }
 
 impl Timeline {
     // Independent pause boundaries can put the second source slightly behind.
-    fn ready(&mut self, source: Source, through: u64) -> impl Iterator<Item = (u64, String)> {
+    fn ready(&mut self, source: Source, through: u64) -> impl Iterator<Item = (u64, Entry)> {
         self.through[source as usize] = through;
         let limit = self.through[0].min(self.through[1]);
         self.pending.sort_by_key(|row| row.0);
@@ -106,13 +164,13 @@ async fn consume(
     file: &mut File,
 ) -> Result<()> {
     let mut timeline = Timeline::default();
+    let mut markdown = Markdown::default();
     while let Some(Window {
         source,
         start,
         audio,
     }) = queue.recv().await
     {
-        let label = source.label();
         let mut through = start;
         if let Some(pcm) = audio {
             let backend = decoder.active;
@@ -120,30 +178,31 @@ async fn consume(
             if decoder.active != backend {
                 timeline
                     .pending
-                    .push((start, format!("> {} · Switched to CPU.", timestamp(start))));
+                    .push((start, Entry::Notice("Switched to CPU.".into())));
             }
-            for (offset, text) in lines {
-                let ms = start + offset;
-                timeline
-                    .pending
-                    .push((ms, format!("**{} · {label}**  \n{text}", timestamp(ms))));
+            for line in lines {
+                timeline.pending.push((
+                    start + line.start,
+                    Entry::Speech {
+                        source,
+                        end: start + line.end,
+                        text: line.text,
+                    },
+                ));
             }
             through += duration_ms(pcm.len());
         } else {
             timeline.pending.push((
                 start,
-                format!(
-                    "> {} · {label} interrupted. Retrying capture.",
-                    timestamp(start)
-                ),
+                Entry::Notice(format!("{} interrupted. Retrying capture.", source.label())),
             ));
         }
-        for (_, line) in timeline.ready(source, through) {
-            append(file, &line)?;
+        for (ms, entry) in timeline.ready(source, through) {
+            append(file, &markdown.render(ms, entry))?;
         }
     }
-    for (_, line) in timeline.pending {
-        append(file, &line)?;
+    for (ms, entry) in timeline.pending {
+        append(file, &markdown.render(ms, entry))?;
     }
     Ok(())
 }
@@ -250,13 +309,16 @@ async fn main() -> Result<()> {
     if let Err(e) = record(args, &mut decoder, &mut file).await {
         append(
             &mut file,
-            "> Recording incomplete. See the terminal for details.",
+            "\n\n> Recording incomplete. See the terminal for details.\n",
         )?;
         return Err(e);
     }
     append(
         &mut file,
-        &format!("---\n\nFinished at {}.", Local::now().format("%T %:z")),
+        &format!(
+            "\n\n---\n\nFinished at {}.\n",
+            Local::now().format("%T %:z")
+        ),
     )?;
     eprintln!("Saved {}", path.display());
     Ok(())
@@ -265,20 +327,91 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn speech(source: Source, end: u64, text: &str) -> Entry {
+        Entry::Speech {
+            source,
+            end,
+            text: text.into(),
+        }
+    }
+
     #[test]
     fn interleaved_sources() {
         let mut t = Timeline::default();
-        t.pending.push((4200, "mic".into()));
+        t.pending.push((4200, speech(Source::Mic, 6000, "mic")));
         assert_eq!(t.ready(Source::Mic, 15000).count(), 0);
-        t.pending.push((1100, "sink".into()));
-        t.pending.push((16000, "later".into()));
+        t.pending.push((1100, speech(Source::Sink, 3000, "sink")));
+        t.pending
+            .push((16000, speech(Source::Sink, 17000, "later")));
         let rows = t
             .ready(Source::Sink, 18000)
-            .map(|(_, l)| l)
+            .map(|(ms, _)| ms)
             .collect::<Vec<_>>();
-        assert_eq!(rows, ["sink", "mic"]);
-        assert_eq!(t.pending[0].1, "later");
+        assert_eq!(rows, [1100, 4200]);
+        assert_eq!(t.pending[0].0, 16000);
     }
+
+    #[test]
+    fn join_from_previous_end_across_windows_and_final_flush() {
+        let mut timeline = Timeline::default();
+        let mut md = Markdown::default();
+        timeline
+            .pending
+            .push((1000, speech(Source::Mic, 14500, "One.")));
+        timeline
+            .pending
+            .push((16500, speech(Source::Mic, 18100, "Two.")));
+        assert_eq!(timeline.ready(Source::Mic, 20000).count(), 0);
+        let mut text = String::new();
+        for (ms, entry) in timeline.ready(Source::Sink, 15000) {
+            text.push_str(&md.render(ms, entry));
+        }
+        assert_eq!(text, "\n\n**00:00:01 · Microphone**  \nOne.");
+        for (ms, entry) in timeline.pending {
+            text.push_str(&md.render(ms, entry));
+        }
+        assert_eq!(text, "\n\n**00:00:01 · Microphone**  \nOne. Two.");
+        assert_eq!(
+            md.render(20101, speech(Source::Mic, 21000, "Three.")),
+            "\n\n**00:00:20 · Microphone**  \nThree."
+        );
+    }
+
+    #[test]
+    fn long_turn_wraps_without_a_new_heading() {
+        let mut md = Markdown::default();
+        md.render(1000, speech(Source::Sink, 16000, "One."));
+        assert_eq!(
+            md.render(16000, speech(Source::Sink, 30000, "Two.")),
+            " Two."
+        );
+        assert_eq!(
+            md.render(31000, speech(Source::Sink, 35000, "Three.")),
+            "\n\nThree."
+        );
+        assert_eq!(
+            md.render(35100, speech(Source::Sink, 36000, "Four.")),
+            " Four."
+        );
+    }
+
+    #[test]
+    fn speaker_changes_and_interruptions_break_turns() {
+        let mut md = Markdown::default();
+        md.render(0, speech(Source::Mic, 1200, "Hi."));
+        assert_eq!(
+            md.render(1000, speech(Source::Sink, 1500, "Yes.")),
+            "\n\n**00:00:01 · Speakers**  \nYes."
+        );
+        let mic = || speech(Source::Mic, 2000, "OK.");
+        assert!(md.render(1500, mic()).contains("Microphone"));
+        assert_eq!(
+            md.render(1700, Entry::Notice("Gap.".into())),
+            "\n\n> 00:00:01 · Gap."
+        );
+        assert!(md.render(1900, mic()).contains("Microphone"));
+    }
+
     #[test]
     fn hours_do_not_wrap() {
         assert_eq!(timestamp(90061999), "25:01:01");

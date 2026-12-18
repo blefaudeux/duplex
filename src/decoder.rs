@@ -15,7 +15,30 @@ pub struct Decoder {
     language: String,
 }
 
-pub type Speech = Vec<(u64, String)>;
+pub struct Segment {
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+}
+
+impl Segment {
+    fn parse(fields: &str, window_ms: u64) -> Result<Option<Self>> {
+        let (span, text) = fields.split_once(' ').context("malformed transcript")?;
+        let (start, end) = span
+            .split_once(':')
+            .context("missing segment end, rerun ./setup")?;
+        // Whisper and Silero use centiseconds. Padding must not bridge a gap.
+        let ms = |value: &str| -> Result<u64> {
+            Ok((u64::from(value.parse::<u32>()?) * 10).min(window_ms))
+        };
+        let start = ms(start)?;
+        let end = ms(end)?.max(start);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        Ok((!text.is_empty()).then_some(Self { start, end, text }))
+    }
+}
+
+type Speech = Vec<Segment>;
 
 impl Decoder {
     pub async fn new(requested: Backend, language: &str) -> Result<Self> {
@@ -106,13 +129,10 @@ impl Decoder {
             if line == "DONE" {
                 return Ok(result);
             }
-            if let Some(fields) = line.strip_prefix("TEXT ") {
-                let (offset, text) = fields.split_once(' ').context("malformed transcript")?;
-                let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !clean.is_empty() {
-                    let t = offset.parse::<u32>()? as u64 * 10;
-                    result.push((t.min(crate::duration_ms(pcm.len())), clean));
-                }
+            if let Some(fields) = line.strip_prefix("TEXT ")
+                && let Some(segment) = Segment::parse(fields, crate::duration_ms(pcm.len()))?
+            {
+                result.push(segment);
             }
         }
         bail!("{} worker stopped unexpectedly", self.active.name())
@@ -158,7 +178,7 @@ pub async fn check(decoder: &mut Decoder) -> Result<()> {
     let elapsed = started.elapsed().as_secs_f64();
     let text = lines
         .into_iter()
-        .map(|(_, text)| text)
+        .map(|line| line.text)
         .collect::<Vec<_>>()
         .join(" ");
     println!(
@@ -181,4 +201,19 @@ pub async fn check(decoder: &mut Decoder) -> Result<()> {
     );
     println!("Speech and silence checks passed.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_times_exclude_padding() {
+        let segment = Segment::parse("32:1550 Hello   there", 15000)
+            .unwrap()
+            .unwrap();
+        assert_eq!((segment.start, segment.end), (320, 15000));
+        assert_eq!(segment.text, "Hello there");
+        assert!(Segment::parse("0:70    ", 900).unwrap().is_none());
+    }
 }

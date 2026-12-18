@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 int main(int argc, char **argv) {
@@ -49,6 +50,11 @@ int main(int argc, char **argv) {
         if (!segments) return 7;
         const int speech = whisper_vad_segments_n_segments(segments);
         const int first = speech ? int(whisper_vad_segments_get_segment_t0(segments, 0)) : 0;
+        std::vector<std::pair<int64_t, int64_t>> activity;
+        for (int i = 0; i < speech; ++i) {
+            activity.emplace_back(whisper_vad_segments_get_segment_t0(segments, i),
+                                  whisper_vad_segments_get_segment_t1(segments, i));
+        }
         whisper_vad_free_segments(segments);
         if (speech) {
             // Allow a turn to begin after a long pause. Give the last word a
@@ -61,7 +67,19 @@ int main(int argc, char **argv) {
             for (int i = 0; i < whisper_full_n_segments(model); ++i) {
                 std::string text = whisper_full_get_segment_text(model, i);
                 for (auto &ch : text) if (ch == '\r' || ch == '\n') ch = ' ';
-                printf("TEXT %lld %s\n", std::max<long long>(first, whisper_full_get_segment_t0(model, i)), text.c_str());
+                // Whisper may include a pause or the padded tail in a segment.
+                // Bound it by the detected speech that overlaps this segment.
+                const int64_t start = std::max<int64_t>(first, whisper_full_get_segment_t0(model, i));
+                const int64_t end = std::max(start, whisper_full_get_segment_t1(model, i));
+                int64_t from = start, to = end;
+                bool matched = false;
+                for (const auto &[a, b] : activity) {
+                    if (a >= end || b <= start) continue;
+                    if (!matched) from = std::max(start, a);
+                    to = std::min(end, b);
+                    matched = true;
+                }
+                printf("TEXT %lld:%lld %s\n", (long long)from, (long long)to, text.c_str());
             }
         }
         puts("DONE");
