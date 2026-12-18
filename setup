@@ -4,12 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 root=$PWD/.local
 mkdir -p "$root/downloads"
-export UV_CACHE_DIR="$root/uv-cache"
-if ! command -v cmake >/dev/null; then
-    uv venv --allow-existing --python /usr/bin/python3 "$root/build-tools"
-    uv pip install --python "$root/build-tools/bin/python" cmake==3.31.6
-    export PATH="$root/build-tools/bin:$PATH"
-fi
+export UV_CACHE_DIR="$root/uv-cache" UV_PYTHON_INSTALL_DIR="$root/python"
+export CARGO_HOME="$root/cargo"
+if [[ ${1:-} != "" && $1 != --cpu ]]; then echo "usage: ./setup [--cpu]" >&2; exit 2; fi
+for cmd in uv cargo git curl g++ make dpkg-deb pw-record wpctl; do
+    command -v "$cmd" >/dev/null || { echo "Missing $cmd. See README.md" >&2; exit 1; }
+done
+uv sync --managed-python --locked
+export PATH="$PWD/.venv/bin:$PATH"
+cargo build --release --locked
 
 rev=c331e9ca30b539cb5104150cabd654b6d6cd011c
 if [[ ! -d "$root/whisper/.git" ]]; then
@@ -30,13 +33,7 @@ download() {
 }
 
 model() {
-    local repo=$1 file=$2 metadata sha revision
-    metadata=$(curl -q -fsSL --retry 4 "https://huggingface.co/api/models/$repo?blobs=true")
-    read -r sha revision < <(/usr/bin/python3 -c '
-import json,sys
-m=json.load(sys.stdin)
-print(next(f["lfs"]["sha256"] for f in m["siblings"] if f["rfilename"]==sys.argv[1]),m["sha"])' "$file" <<< "$metadata")
-    download "https://huggingface.co/$repo/resolve/$revision/$file" "$root/$file" "$sha"
+    download "https://huggingface.co/$1/resolve/$2/$3" "$root/$3" "$4"
 }
 
 build() {
@@ -45,9 +42,11 @@ build() {
     cmake --build "$root/$1" --target worker --parallel 4
 }
 
-model ggerganov/whisper.cpp ggml-small.bin
-model ggml-org/whisper-vad ggml-silero-v6.2.0.bin
+model ggerganov/whisper.cpp 5359861c739e955e79d9a303bcbc70fb988958b1 ggml-small.bin 1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
+model ggml-org/whisper-vad 9ffd54a1e1ee413ddf265af9913beaf518d1639b ggml-silero-v6.2.0.bin 2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987
 build cpu OFF
+install -m755 target/release/duplex "$root/duplex.new"
+mv "$root/duplex.new" ./duplex
 if [[ ${1:-} == --cpu ]]; then exit 0; fi
 
 download https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/deps/flexmlrt-1.8.0-linux.tar.gz \
@@ -60,6 +59,8 @@ xrt() {
 }
 xrt libxrt2 34657125da1d716883ea6d1ed9755db3f61ced1664fbc682f7749cc3169f35af
 xrt libxrt-npu2 6c641f0646b5098c9131771b8de82fe5c7a5c27b2bfa7cd4ae0b2a867d418083
-export LD_LIBRARY_PATH="$root/flexmlrt/lib:$root/xrt/usr/lib/x86_64-linux-gnu"
-model amd/whisper-small-onnx-npu ggml-small-encoder-vitisai.rai
+# FlexML loads the unversioned core library dynamically. Ubuntu ships the ABI symlink.
+ln -sfn libxrt_coreutil.so.2 "$root/xrt/usr/lib/x86_64-linux-gnu/libxrt_coreutil.so"
+export LD_LIBRARY_PATH="$root/flexmlrt/lib:$root/xrt/usr/lib/x86_64-linux-gnu:$root/python/cpython-3.12-linux-x86_64-gnu/lib"
+model amd/whisper-small-onnx-npu 066b086723c5da7f18d4838e88448ec81321fd81 ggml-small-encoder-vitisai.rai 03ee01732e2b6c46ebf3f5913703368b91eb3aef838b95babdc5a3ac98e1f161
 build npu ON

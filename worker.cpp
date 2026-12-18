@@ -46,6 +46,7 @@ int main(int argc, char **argv) {
         auto *segments = whisper_vad_segments_from_samples(vad, params, samples.data(), count);
         if (!segments) return 7;
         const int speech = whisper_vad_segments_n_segments(segments);
+        const int first = speech ? int(whisper_vad_segments_get_segment_t0(segments, 0)) : 0;
         whisper_vad_free_segments(segments);
         if (speech) {
             samples.resize(std::max<size_t>(count, WHISPER_SAMPLE_RATE * 2), 0);
@@ -53,7 +54,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < whisper_full_n_segments(model); ++i) {
                 std::string text = whisper_full_get_segment_text(model, i);
                 for (auto &ch : text) if (ch == '\r' || ch == '\n') ch = ' ';
-                printf("TEXT %lld %s\n", (long long) whisper_full_get_segment_t0(model, i), text.c_str());
+                printf("TEXT %lld %s\n", std::max<long long>(first, whisper_full_get_segment_t0(model, i)), text.c_str());
             }
         }
         puts("DONE");

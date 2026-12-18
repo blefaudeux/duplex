@@ -1,0 +1,178 @@
+use crate::{Backend, RATE};
+use anyhow::{Context, Result, bail, ensure};
+use std::{fs::File, path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdout, Command},
+    time::timeout,
+};
+
+pub struct Decoder {
+    pub active: Backend,
+    requested: Backend,
+    worker: Child,
+    replies: Lines<BufReader<ChildStdout>>,
+    language: String,
+}
+
+pub type Speech = Vec<(u64, String)>;
+
+impl Decoder {
+    pub async fn new(requested: Backend, language: &str) -> Result<Self> {
+        let first = if requested == Backend::Auto {
+            Backend::Npu
+        } else {
+            requested
+        };
+        match Self::start(first, requested, language).await {
+            Err(e) if requested == Backend::Auto => {
+                eprintln!("NPU unavailable ({e:#}). Using local CPU.");
+                Self::start(Backend::Cpu, requested, language).await
+            }
+            result => result,
+        }
+    }
+
+    async fn start(active: Backend, requested: Backend, language: &str) -> Result<Self> {
+        let name = active.name();
+        let log = format!("{name}-worker.log");
+        let binary = Path::new(name).join("worker");
+        let mut cmd = Command::new(&binary);
+        if active == Backend::Npu {
+            File::options()
+                .read(true)
+                .write(true)
+                .open("/dev/accel/accel0")
+                .context("cannot open /dev/accel/accel0")?;
+            let dir = std::env::current_dir()?;
+            cmd.env("XILINX_XRT", dir.join("xrt/usr"));
+            cmd.env(
+                "LD_LIBRARY_PATH",
+                std::env::join_paths([
+                    dir.join("flexmlrt/lib"),
+                    dir.join("xrt/usr/lib/x86_64-linux-gnu"),
+                    dir.join("python/cpython-3.12-linux-x86_64-gnu/lib"),
+                ])?,
+            );
+        }
+        let mut worker = cmd
+            .args(["ggml-small.bin", "ggml-silero-v6.2.0.bin", language])
+            .env_remove("OVERRIDE_VITISAI_MODEL_PATH")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(File::create(&log)?)
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("starting {}. Run ./setup first", binary.display()))?;
+        let mut replies = BufReader::new(worker.stdout.take().unwrap()).lines();
+        timeout(Duration::from_secs(45), async {
+            while let Some(line) = replies.next_line().await? {
+                if line == format!("READY {name}") {
+                    return Ok(());
+                }
+            }
+            bail!("failed to initialize {name}, see .local/{log}")
+        })
+        .await
+        .context("worker startup timed out")??;
+        Ok(Self {
+            active,
+            requested,
+            worker,
+            replies,
+            language: language.into(),
+        })
+    }
+
+    async fn infer(&mut self, pcm: &[u8]) -> Result<Speech> {
+        ensure!(
+            !pcm.is_empty() && pcm.len().is_multiple_of(2) && pcm.len() <= RATE * 60,
+            "invalid PCM length"
+        );
+        let input = self.worker.stdin.as_mut().unwrap();
+        input
+            .write_all(&((pcm.len() / 2) as u32).to_le_bytes())
+            .await?;
+        input.write_all(pcm).await?;
+        let mut result = Vec::new();
+        while let Some(line) = self.replies.next_line().await? {
+            if line == "DONE" {
+                return Ok(result);
+            }
+            if let Some(fields) = line.strip_prefix("TEXT ") {
+                let (offset, text) = fields.split_once(' ').context("malformed transcript")?;
+                let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !clean.is_empty() {
+                    let t = offset.parse::<u32>()? as u64 * 10;
+                    result.push((t.min(crate::duration_ms(pcm.len())), clean));
+                }
+            }
+        }
+        bail!("{} worker stopped unexpectedly", self.active.name())
+    }
+
+    async fn timed(&mut self, pcm: &[u8]) -> Result<Speech> {
+        timeout(Duration::from_secs(60), self.infer(pcm))
+            .await
+            .context("inference timed out")?
+    }
+
+    pub async fn decode(&mut self, pcm: &[u8]) -> Result<Speech> {
+        match self.timed(pcm).await {
+            Ok(lines) => Ok(lines),
+            Err(err) => {
+                let retry = if self.requested == Backend::Auto {
+                    Backend::Cpu
+                } else {
+                    self.active
+                };
+                eprintln!("{err:#}. Retrying the same audio on {}.", retry.name());
+                let _ = self.worker.kill().await;
+                *self = Self::start(retry, self.requested, &self.language).await?;
+                self.timed(pcm).await
+            }
+        }
+    }
+}
+
+pub async fn check(decoder: &mut Decoder) -> Result<()> {
+    let mut wav = hound::WavReader::open("whisper/samples/jfk.wav")?;
+    let spec = wav.spec();
+    ensure!(
+        spec.channels == 1 && spec.sample_rate == RATE as u32 && spec.bits_per_sample == 16,
+        "unexpected test audio format"
+    );
+    let mut pcm = vec![];
+    for sample in wav.samples::<i16>() {
+        pcm.extend(sample?.to_le_bytes());
+    }
+    let started = std::time::Instant::now();
+    let lines = decoder.decode(&pcm).await?;
+    let elapsed = started.elapsed().as_secs_f64();
+    let text = lines
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    println!(
+        "{} encoder · {:.1}s speech in {elapsed:.2}s\n{text}",
+        decoder.active.name(),
+        crate::duration_ms(pcm.len()) as f64 / 1000.
+    );
+    ensure!(!text.is_empty(), "expected speech");
+    if matches!(decoder.language.as_str(), "en" | "auto") {
+        let lower = text.to_lowercase();
+        ensure!(
+            lower.contains("americans") && lower.matches("country").count() >= 2,
+            "unexpected test transcript"
+        );
+    }
+    pcm.fill(0);
+    ensure!(
+        decoder.decode(&pcm).await?.is_empty(),
+        "silence produced text"
+    );
+    println!("Speech and silence checks passed.");
+    Ok(())
+}

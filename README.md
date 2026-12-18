@@ -1,36 +1,79 @@
 # Duplex
 
-Save microphone and computer playback to one private, timestamped Markdown file on Ubuntu 26.04 with PipeWire. Start and stop recording explicitly. Get everyone’s permission first. The playback track includes all sound routed to the selected output.
+Duplex transcribes the microphone and the audio going to your speakers or headphones into a single timestamped Markdown file. The recorder is a Rust CLI for Ubuntu 26.04 x86-64 with PipeWire and WirePlumber. It prefers the AMD Ryzen AI NPU and can run fully offline after setup.
 
-## Record
+## Start a meeting
 
-Run `./setup` once with internet access. This builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp#amd-ryzen-ai-npu-support) and downloads multilingual Whisper small, Silero VAD, [AMD’s encoder](https://huggingface.co/amd/whisper-small-onnx-npu) and local runtime libraries into the ignored `.local/` directory. Requires Git, curl, a C++ compiler, Make, CMake or uv, Python 3.11+, libseccomp and PipeWire tools. It makes no system or driver changes.
+Get permission from participants first. The playback track includes all sound routed to the chosen output, including notifications and other apps.
 
 ```bash
 cd ~/Git/duplex
-./duplex.py check
-./duplex.py record
+./duplex check
+./duplex record
 ```
 
-Wait for the recording message. Press **Ctrl+C** once to stop and let the last words finish. Look in `transcripts/` for the new Markdown file. The default name uses local date and time. Files are created exclusively with owner-only permissions. Existing files are never overwritten.
+Wait for both **Microphone connected** and **Speakers connected**. Press **Ctrl+C** once to finish. Duplex processes pending speech before printing the final path. Open the new file in `transcripts/`. It looks like this.
 
-- `./duplex.py check --backend npu` runs the included JFK sample and silence through the AMD backend with CPU fallback disabled. This check uses no live audio.
-- `./duplex.py record --language en -o transcripts/planning.md` fixes the language for short English turns. Use `fr` for French. The default detects language per speech window.
-- `./duplex.py devices` shows PipeWire names. Use `--mic NAME` and `--sink NAME` if a call uses different devices from the defaults. Use the actual output node name, without a monitor suffix. Headphones help prevent microphone echo. A Bluetooth headset may switch profiles when its mic opens. To preserve playback quality, select the laptop mic explicitly.
-- `./duplex.py record --seconds 60` stops automatically after one minute.
+> **00:00:02 · Microphone**
+> Let's review the agenda.
+>
+> **00:00:06 · Speakers**
+> Can we start with the release date?
 
-## Reliability and privacy
+The labels identify audio routes. Duplex does not access your calendar or identify individuals.
 
-Recording uses two local PipeWire streams and one persistent, lower-priority recognition process. A Linux seccomp filter only permits Unix sockets after startup, including in child processes. There is no cloud service or calendar lookup. Audio is buffered in memory. Transcripts and runtime logs stay out of Git by default. Keep custom output paths in a private, ignored directory.
+| What you want | Command |
+| --- | --- |
+| Test the NPU with fallback disabled | `./duplex check --backend npu` |
+| List audio node names | `./duplex devices` |
+| Select specific devices | `./duplex record --mic INPUT_NAME --sink OUTPUT_NAME` |
+| Use English and a new filename | `./duplex record --language en -o transcripts/planning.md` |
+| Stop automatically after a minute | `./duplex record --seconds 60` |
+| Use CPU explicitly | `./duplex record --backend cpu` |
 
-The AMD build offloads the encoder using FlexML and XRT. Decoding still uses the CPU. Automatic mode reports a CPU fallback on initialization failure and retries the same audio on CPU if the NPU worker crashes or times out. Use `--backend cpu` to skip the accelerator. The two builds have separate diagnostic logs in `.local/`. If setup fails during the AMD steps, `./setup --cpu` prepares just the local CPU path.
+Defaults are resolved when the streams open and again on reconnect. Use the actual output node name, without a monitor suffix. If the meeting app uses different devices, select the same nodes in Duplex. Headphones help prevent microphone echo. Opening a Bluetooth mic may switch a headset into call mode. Selecting the built-in laptop microphone can preserve higher playback quality.
 
-Duplex looks for a quiet cut between 12 and 15 seconds, skips windows without detected speech and merges results by elapsed time. It syncs each published entry to disk, reports gaps, retries lost streams and stops on a prolonged backlog. Sudden termination can lose pending speech. Time labels are approximate. Whisper can miss short utterances, split words or produce incorrect text. Labels identify audio routes. Individual participant names are outside this version.
+Language detection runs per speech window by default. Specifying `--language en` or `--language fr` reduces work and helps with short turns. The first update normally takes 15 seconds plus recognition time. Times are approximate. Speech recognition can miss brief utterances, split words or produce incorrect text.
+
+## Rebuild or install
+
+Use Rust 1.88 or newer with Cargo and [uv](https://docs.astral.sh/uv/getting-started/installation/). On a fresh Ubuntu desktop the system packages are available with the following command.
+
+```bash
+sudo apt install build-essential git curl ca-certificates libseccomp2 pipewire-bin wireplumber
+```
+
+From a fresh checkout, run `./setup`. This is the online step. The script builds the Rust application and two native whisper.cpp workers, then leaves `./duplex` ready to run. No system libraries, kernel modules or autostart entries are installed. Allow a few GB of free space for downloads and compilation.
+
+```bash
+git clone https://github.com/blefaudeux/duplex.git ~/Git/duplex
+cd ~/Git/duplex
+./setup
+./duplex check --backend npu
+```
+
+- `make install` builds and creates a symlink at `~/.local/bin/duplex`. Keep the checkout in place. Override with `make install PREFIX=/desired/path`. `make uninstall` removes only the matching symlink. Use the same prefix for removal.
+- `./setup --cpu` skips the AMD build and downloads. Use `--backend cpu` to force CPU on a checkout that already has AMD support.
+- `Cargo.lock` pins Rust dependencies. `pyproject.toml`, `.python-version` and `uv.lock` pin the build tools. Setup uses `uv sync --managed-python --locked` with a checkout-local Python installation. CMake runs from `.venv`. AMD FlexML links against the Python 3.12 shared library. Recording requires no activation or uv invocation.
+- Setup pins the [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/c331e9ca30b539cb5104150cabd654b6d6cd011c) source revision and verifies SHA-256 hashes for [Whisper small](https://huggingface.co/ggerganov/whisper.cpp), [Silero VAD](https://huggingface.co/ggml-org/whisper-vad), the [AMD encoder](https://huggingface.co/amd/whisper-small-onnx-npu), [FlexML](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/deps) and Ubuntu XRT packages. Downloaded artifacts and caches are ignored by Git.
+
+## Hardware and privacy
+
+Rust manages capture, the inference process, recovery and transcript writing. A small C++ adapter in `worker.cpp` uses the pinned whisper.cpp API. The AMD worker runs the encoder on the NPU through Vitis AI. The CPU handles voice detection and text decoding. GPU acceleration is disabled. Recognition runs at reduced scheduling priority with two inference threads. Silence skips Whisper.
+
+`check` uses the bundled JFK speech sample and silence without opening either live audio stream. Check the printed backend. The NPU needs the Linux `amdxdna` driver and read/write access to `/dev/accel/accel0`. Run the strict NPU check from your desktop session. If the device is hidden in a container, the strict check fails. For initialization errors see `.local/npu-worker.log`. Automatic mode reports a CPU fallback and retries a failed window once. The strict mode never switches to CPU.
+
+A Linux seccomp filter restricts socket creation to Unix sockets for the recorder and its children. The local PipeWire connection uses a Unix socket. There is no cloud service or background downloader. Audio stays in memory. Transcripts are created exclusively, with owner-only permissions. Default transcripts and runtime logs are ignored by Git. Keep custom paths in a private, ignored directory.
+
+Duplex chooses a quiet cut between 12 and 15 seconds, orders segments across both sources and syncs each published entry to disk. Lost streams are retried and marked in the transcript. A prolonged backlog or failed recording is reported. Sudden termination can lose pending speech.
 
 ## Tests
 
 ```bash
-/usr/bin/python3 -m unittest -v
-./duplex.py check --backend cpu
-./duplex.py check --backend npu
+make test
+make integration
+./duplex check --backend cpu
+./duplex check --backend npu
 ```
+
+`make test` runs Rust tests, rustfmt and Clippy. The integration test also needs `dbus-run-session` and `pgrep` from Ubuntu packages `dbus-daemon` and `procps`. It creates an isolated PipeWire server with virtual devices, feeds distinct phrases to the two routes, checks the Markdown and file mode, then tests worker loss and Ctrl+C during a short session. It never uses the live microphone or speakers.
