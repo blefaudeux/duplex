@@ -30,7 +30,7 @@ The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the sam
    | Compatible AMD Ryzen AI NPU with access to `/dev/accel/accel0` | `make install-extension` | `./duplex-npu check` |
    | Other x86-64 CPU or no working AMD driver | `make install-extension BACKEND=cpu` | `./duplex check --backend cpu` |
 
-   The Small NPU profile was tested on Ryzen AI 7 PRO 450. It requires the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
+   Both NPU profiles were [tested on Ryzen AI 7 PRO 450](#ryzen-ai-7-pro-450-results). They require the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
 
 4. Look for a microphone in the top bar. If it is missing, log out and back in, then run `gnome-extensions enable duplex@blefaudeux.github.io`. Check `gnome-extensions info duplex@blefaudeux.github.io` if it still does not appear. Make sure user extensions are enabled.
 
@@ -128,6 +128,17 @@ make benchmark
 Use `--model small` for the efficient profile or `--model large-v3-turbo` (alias `turbo`) for high quality. Use `--language auto` for automatic detection or a Whisper language code such as `fr`. The chosen model is preserved on retries and recorded in the Markdown header.
 
 `make benchmark` checks both models on the NPU with the same English sample and silence. Use `make benchmark BACKEND=cpu` for CPU. This is a speed and basic recognition check. Compare accuracy on representative speech before choosing a default. If Turbo fails to load, select Small. Strict NPU mode never switches models or falls back to CPU.
+
+### Ryzen AI 7 PRO 450 results
+
+Both models passed the bundled speech and silence checks on Ubuntu 26.04. Each time below is one run on the same 11-second clip with `--language en`, after loading the model. In NPU mode the CPU still handles speech detection and text decoding.
+
+| Model | NPU encoder | CPU only |
+| --- | ---: | ---: |
+| Small | 1.07 s | 3.13 s |
+| Large v3 Turbo | 2.14 s | 15.06 s |
+
+Turbo processed this clip about five times faster than real time with the NPU. Both models produced the same words with a punctuation difference. This single-source test does not measure meeting accuracy, simultaneous speakers, or video-call load.
 
 ## AMD locked-memory limit
 
