@@ -35,7 +35,7 @@ The labels identify audio routes. Duplex does not access your calendar or identi
 
 Defaults are resolved when the streams open and again on reconnect. Use the actual output node name, without a monitor suffix. If the meeting app uses different devices, select the same nodes in Duplex. Headphones help prevent microphone echo. Opening a Bluetooth mic may switch a headset into call mode. Selecting the built-in laptop microphone can preserve higher playback quality.
 
-Language detection runs per speech window by default. Specifying `--language en` or `--language fr` reduces work and helps with short turns. The first update normally takes 15 seconds plus recognition time. Times are approximate. Speech recognition can miss brief utterances, split words or produce incorrect text.
+Language detection runs per speech window by default. Specifying `--language en` or `--language fr` reduces work and helps with short turns. The first update normally takes 15–20 seconds plus recognition time. Duplex uses a five-candidate beam search, which spends a little more CPU time on ambiguous words. The speech detector accepts shorter and quieter replies, and the recognizer adds half a second of silence after each window to help finish the last word. Times are approximate. Speech recognition can miss brief utterances, split words or produce incorrect text.
 
 ## Rebuild or install
 
@@ -80,7 +80,7 @@ Rust manages capture, the inference process, recovery and transcript writing. A 
 
 A Linux seccomp filter restricts socket creation to Unix sockets for the recorder and its children. The local PipeWire connection uses a Unix socket. There is no cloud service or background downloader. Audio stays in memory. Transcripts are created exclusively, with owner-only permissions. Default transcripts and runtime logs are ignored by Git. Keep custom paths in a private, ignored directory.
 
-Duplex chooses a quiet cut between 12 and 15 seconds, orders segments across both sources and syncs each published entry to disk. Lost streams are retried and marked in the transcript. A prolonged backlog or failed recording is reported. Sudden termination can lose pending speech.
+After 15 seconds Duplex looks back five seconds for a pause of at least 300 ms. If speech continues it waits up to five more seconds, then splits at a low-energy point. It preserves every sample across the split, orders segments across both sources and syncs each published entry to disk. Lost streams are retried and marked in the transcript. A prolonged backlog or failed recording is reported. Sudden termination can lose pending speech.
 
 ## Tests
 

@@ -86,21 +86,53 @@ pub struct Window {
     pub audio: Option<Vec<u8>>,
 }
 
-// Find a quiet 100 ms interval and cut at its midpoint without discarding samples.
-fn cut(pcm: &[u8]) -> usize {
-    let width = RATE * 2 / 10;
-    let i = (120..150)
-        .rev()
-        .min_by_key(|i| {
-            pcm[i * width..(i + 1) * width]
+// Wait for 300 ms of quiet instead of assuming every 100 ms dip ends a word.
+// Work in 20 ms frames, searching only the last five seconds. Keep both
+// sides of the split so every captured sample is decoded exactly once.
+const FIRST_CHECK: usize = RATE * 2 * 15;
+const MAX_WINDOW: usize = RATE * 2 * 20;
+const STEP: usize = RATE; // half a second of s16 mono
+
+fn cut(pcm: &[u8]) -> Option<usize> {
+    const FRAME: usize = RATE * 2 / 50;
+    const SEARCH: usize = FRAME * 250;
+    let end = pcm.len().min(MAX_WINDOW) / FRAME * FRAME;
+    let begin = end.checked_sub(SEARCH)?;
+    let levels: Vec<u32> = pcm[begin..end]
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
+        .map(|frame| {
+            frame
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() as u64)
-                .sum::<u64>()
+                .map(|pair| u32::from(i16::from_le_bytes(*pair).unsigned_abs()))
+                .sum::<u32>()
+                / (FRAME as u32 / 2)
         })
-        .unwrap();
-    i * width + width / 2
+        .collect();
+    // Use the 90th percentile so a click cannot turn speech into a pause.
+    let mut ranked = levels.clone();
+    let loud = *ranked.select_nth_unstable(levels.len() * 9 / 10).1;
+    let quiet = (loud / 8).clamp(8, 320);
+    if let Some(i) = levels
+        .windows(15)
+        .rposition(|w| w.iter().all(|&v| v <= quiet))
+    {
+        return Some(begin + i * FRAME + 15 * FRAME / 2);
+    }
+    if end < MAX_WINDOW {
+        return None;
+    }
+    // Continuous speech or constant background noise: cap latency and use
+    // the lowest-energy 160 ms stretch we can find near the end.
+    let (i, _) = levels
+        .windows(8)
+        .enumerate()
+        .rev()
+        .min_by_key(|(_, w)| w.iter().sum::<u32>())?;
+    Some(begin + (i + 4) * FRAME)
 }
 
 fn submit(queue: &mpsc::Sender<Window>, item: Window) -> Result<()> {
@@ -129,7 +161,8 @@ async fn stream(
         .context("starting pw-record")?;
     let mut stdout = child.stdout.take().unwrap();
     let mut data = [0u8; 6400];
-    let mut buf = Vec::with_capacity(31 * RATE);
+    let mut buf = Vec::with_capacity(MAX_WINDOW + STEP);
+    let mut next_check = FIRST_CHECK;
     let mut start = None;
     let result = loop {
         let n = tokio::select! {
@@ -146,8 +179,12 @@ async fn stream(
             start = Some((origin.elapsed().as_millis() as u64).saturating_sub(duration_ms(n)));
         }
         buf.extend_from_slice(&data[..n]);
-        if buf.len() >= 30 * RATE {
-            let at = cut(&buf);
+        if buf.len() >= next_check {
+            let Some(at) = cut(&buf) else {
+                next_check += STEP;
+                continue;
+            };
+            next_check = FIRST_CHECK;
             let tail = buf.split_off(at);
             let t = start.unwrap();
             submit(
@@ -224,10 +261,44 @@ pub async fn capture(
 mod tests {
     use super::*;
     #[test]
-    fn cut_at_silence() {
-        let mut audio = vec![1; RATE * 30];
+    fn short_dip_does_not_split_a_word() {
+        let mut audio = vec![1; FIRST_CHECK];
         audio[RATE * 26..RATE * 26 + RATE / 5].fill(0);
-        assert_eq!(cut(&audio), RATE * 26 + RATE / 10);
+        assert_eq!(cut(&audio), None);
+        audio.extend(vec![0; STEP]);
+        let at = cut(&audio).unwrap();
+        assert!(at > FIRST_CHECK && at < audio.len());
+        assert_eq!(at % 2, 0);
+        let original = audio.clone();
+        let tail = audio.split_off(at);
+        audio.extend(tail);
+        assert_eq!(audio, original);
+    }
+
+    #[test]
+    fn prefer_silence_before_a_late_turn() {
+        let mut audio = vec![0; FIRST_CHECK];
+        audio[RATE * 24..].fill(5);
+        // Speech starts at second 12. Leave 150 ms of lead-in on its side.
+        assert_eq!(cut(&audio), Some(RATE * 24 - RATE * 3 / 10));
+    }
+
+    #[test]
+    fn continuous_speech_is_bounded() {
+        let mut audio = vec![2; MAX_WINDOW];
+        assert_eq!(cut(&audio[..MAX_WINDOW - STEP]), None);
+        // A brief dip is enough to guide the mandatory cut at the hard limit.
+        let dip = RATE * 37;
+        audio[dip..dip + RATE * 8 / 25].fill(0);
+        assert_eq!(cut(&audio), Some(dip + RATE * 4 / 25));
+    }
+
+    #[test]
+    fn silence_flushes_at_first_check() {
+        assert_eq!(
+            cut(&vec![0; FIRST_CHECK]),
+            Some(FIRST_CHECK - RATE * 3 / 10)
+        );
     }
 
     #[test]

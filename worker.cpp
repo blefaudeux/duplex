@@ -19,14 +19,15 @@ int main(int argc, char **argv) {
     vp.n_threads = 1;
     auto *vad = whisper_vad_init_from_file_with_params(argv[2], vp);
     if (!vad) return 3;
-    auto p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    // Keep five plausible continuations alive through ambiguous words.
+    auto p = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
     p.n_threads = 2;
     p.language = argv[3];
     if (strcmp(p.language, "auto") && whisper_lang_id(p.language) < 0) return 4;
     p.no_context = true;
     p.print_progress = p.print_realtime = p.print_timestamps = p.print_special = false;
     p.temperature_inc = 0;
-    p.greedy.best_of = 1;
+    p.beam_search.beam_size = 5;
     p.suppress_nst = true;
     printf("READY %s\n", npu ? "npu" : "cpu");
     fflush(stdout);
@@ -42,14 +43,20 @@ int main(int argc, char **argv) {
 
         // Gate whole windows so pauses and timestamps survive unchanged.
         auto params = whisper_vad_default_params();
-        params.min_speech_duration_ms = 140;
+        params.threshold = 0.40f;
+        params.min_speech_duration_ms = 96;
         auto *segments = whisper_vad_segments_from_samples(vad, params, samples.data(), count);
         if (!segments) return 7;
         const int speech = whisper_vad_segments_n_segments(segments);
         const int first = speech ? int(whisper_vad_segments_get_segment_t0(segments, 0)) : 0;
         whisper_vad_free_segments(segments);
         if (speech) {
-            samples.resize(std::max<size_t>(count, WHISPER_SAMPLE_RATE * 2), 0);
+            // Allow a turn to begin after a long pause. Give the last word a
+            // little silence on the right, including when Ctrl+C ends the call.
+            p.max_initial_ts = first * 0.01f + 1.0f;
+            const size_t padded = std::clamp<size_t>(count + WHISPER_SAMPLE_RATE / 2,
+                WHISPER_SAMPLE_RATE * 2, WHISPER_SAMPLE_RATE * 30);
+            samples.resize(padded, 0);
             if (whisper_full(model, p, samples.data(), samples.size()) != 0) return 8;
             for (int i = 0; i < whisper_full_n_segments(model); ++i) {
                 std::string text = whisper_full_get_segment_text(model, i);
