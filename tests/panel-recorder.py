@@ -16,6 +16,7 @@ assert path.match("Duplex-*.md")
 if not path.parent.exists():
     path.parent.mkdir()
     time.sleep(0.25)
+    print("Simulated startup rejection (expected in this test)", file=sys.stderr)
     sys.exit(126)
 stop = False
 

@@ -46,5 +46,6 @@ uninstall-extension:
 	gnome-extensions uninstall "$(EXTENSION_UUID)"
 
 test-extension:
-	bash tests/panel.sh npu
-	bash tests/panel.sh cpu
+	@echo "Testing the GNOME panel with a simulated recorder (no audio or NPU access)"
+	@bash tests/panel.sh npu
+	@bash tests/panel.sh cpu

@@ -35,10 +35,30 @@ bash gnome/pack.sh "$backend" "$tmp" "$root"
 # Ubuntu may not ship the wallpapers referenced by GNOME's performance test.
 export SHELL_BACKGROUND_IMAGE=/usr/share/pixmaps/debian-logo.png
 export GDK_BACKEND=wayland GTK_A11Y=none
+log="$tmp/gnome-shell.log"
 timeout 30 dbus-run-session --config-file="$PWD/tests/panel-bus.conf" -- \
     gnome-shell-test-tool --headless \
-    --extension "$tmp/duplex@blefaudeux.github.io.shell-extension.zip" "$PWD/tests/panel.js"
-files=("$tmp"/Documents/Duplex-*.md)
-[[ ${#files[@]} == 2 ]]
-for file in "${files[@]}"; do grep -qx finished "$file"; done
+    --extension "$tmp/duplex@blefaudeux.github.io.shell-extension.zip" "$PWD/tests/panel.js" \
+    >"$log" 2>&1 || {
+        status=$?
+        echo "FAIL  ${backend^^} panel test (GNOME exited with status $status)" >&2
+        cat "$log" >&2
+        exit "$status"
+    }
 
+shopt -s nullglob
+files=("$tmp"/Documents/Duplex-*.md)
+if (( ${#files[@]} != 2 )); then
+    echo "FAIL  ${backend^^} panel test expected 2 transcripts, found ${#files[@]}" >&2
+    cat "$log" >&2
+    exit 1
+fi
+for file in "${files[@]}"; do
+    if ! grep -qx finished "$file"; then
+        echo "FAIL  ${backend^^} panel test found an unfinished transcript" >&2
+        cat "$log" >&2
+        exit 1
+    fi
+done
+if [[ ${VERBOSE:-0} == 1 ]]; then cat "$log"; fi
+echo "PASS  ${backend^^} panel — startup recovery, stop and save, disable while recording"

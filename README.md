@@ -142,6 +142,10 @@ make integration
 
 `make test` runs Rust tests, rustfmt and Clippy.
 
-`make test-extension` uses GNOME 50’s `gnome-shell-test-tool` and `dbus-run-session` to test both packages in private headless sessions. It clicks the panel with a virtual pointer and checks startup failure, saving and disabling with a mock recorder. The test shell disables calendar events and runs on a private D-Bus without service activation. No audio devices or administrator access are needed.
+Run `make test-extension` as your normal desktop user. It checks both launcher configurations with a simulated recorder. It needs no administrator privileges, audio input or NPU access. For a real hardware check, use `./duplex-npu check` as described [above](#amd-locked-memory-limit).
+
+The test starts a temporary GNOME Shell with a virtual monitor for each package. A virtual pointer clicks the actual button. The first launch deliberately fails to check recovery, then the test verifies that stopping or disabling the extension finishes the transcript. The test shell disables calendar events and uses a private D-Bus without service activation.
+
+The default output shows one result per package. A failed panel run prints the captured GNOME log automatically. Run `make test-extension VERBOSE=1` for full logs on success too. Wayland, X11 and graphics messages come from the virtual desktop. Warnings about missing desktop services are expected in the isolated session. Normal recording uses your existing desktop.
 
 The integration test also needs `dbus-run-session` and `pgrep` from Ubuntu packages `dbus-daemon` and `procps`. It creates an isolated PipeWire server with virtual devices, feeds distinct phrases to the two routes, checks the Markdown and file mode, then tests worker loss and Ctrl+C during a short session. It never uses the live microphone or speakers.
