@@ -44,6 +44,7 @@ enum Model {
     Small,
     #[value(name = "large-v3-turbo", alias = "turbo")]
     Turbo,
+    Parakeet,
 }
 
 impl Model {
@@ -51,10 +52,22 @@ impl Model {
         match self {
             Self::Small => "small",
             Self::Turbo => "large-v3-turbo",
+            Self::Parakeet => "parakeet",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Small => "Whisper small",
+            Self::Turbo => "Whisper large-v3-turbo",
+            Self::Parakeet => "Parakeet TDT v3",
         }
     }
 
     fn weights(self) -> String {
+        if self == Self::Parakeet {
+            return "parakeet/model".into();
+        }
         format!("ggml-{}.bin", self.name())
     }
 
@@ -79,10 +92,10 @@ struct Args {
     /// Auto tries the AMD NPU first and retries failed speech on CPU.
     #[arg(long, value_enum, default_value = "auto")]
     backend: Backend,
-    /// Local Whisper model. "turbo" is short for large-v3-turbo.
+    /// Local speech model. "turbo" is short for large-v3-turbo.
     #[arg(long, value_enum, default_value = "small")]
     model: Model,
-    /// Whisper language code, e.g. en or fr, or auto for detection.
+    /// Whisper language code, including Turbo fallback. Parakeet auto-detects.
     #[arg(long, default_value = "auto")]
     language: String,
     /// Microphone PipeWire node name or serial.
@@ -131,6 +144,23 @@ struct Markdown {
 }
 
 impl Markdown {
+    // Parakeet timestamps individual words. Sync each ready batch once, so
+    // publishing a sentence doesn't require a disk flush for every word.
+    fn publish(
+        &mut self,
+        file: &mut File,
+        entries: impl IntoIterator<Item = (u64, Entry)>,
+    ) -> Result<()> {
+        let mut batch = String::new();
+        for (ms, entry) in entries {
+            batch.push_str(&self.render(ms, entry));
+        }
+        if !batch.is_empty() {
+            append(file, &batch)?;
+        }
+        Ok(())
+    }
+
     // Emit only new bytes, even when a turn continues across capture windows.
     fn render(&mut self, start: u64, entry: Entry) -> String {
         const JOIN_MS: u64 = 2_000;
@@ -201,8 +231,19 @@ async fn consume(
         let mut through = start;
         if let Some(pcm) = audio {
             let backend = decoder.active;
+            let model = decoder.model;
             let lines = decoder.decode(&pcm).await?;
-            if decoder.active != backend {
+            if decoder.model != model {
+                timeline.pending.push((
+                    start,
+                    Entry::Notice(format!(
+                        "Switched to {} · {} encoder · {}.",
+                        decoder.model.title(),
+                        decoder.active.name().to_uppercase(),
+                        decoder.language_label()
+                    )),
+                ));
+            } else if decoder.active != backend {
                 timeline
                     .pending
                     .push((start, Entry::Notice("Switched to CPU.".into())));
@@ -224,14 +265,9 @@ async fn consume(
                 Entry::Notice(format!("{} interrupted. Retrying capture.", source.label())),
             ));
         }
-        for (ms, entry) in timeline.ready(source, through) {
-            append(file, &markdown.render(ms, entry))?;
-        }
+        markdown.publish(file, timeline.ready(source, through))?;
     }
-    for (ms, entry) in timeline.pending {
-        append(file, &markdown.render(ms, entry))?;
-    }
-    Ok(())
+    markdown.publish(file, timeline.pending)
 }
 
 async fn record(args: Args, decoder: &mut Decoder, file: &mut File) -> Result<()> {
@@ -301,17 +337,21 @@ async fn main() -> Result<()> {
         "use a language code such as en or fr"
     );
     ensure!(
-        args.model == Model::Turbo || args.language != "yue",
+        args.model != Model::Small || args.language != "yue",
         "Cantonese (yue) requires --model large-v3-turbo"
     );
     let exe = std::env::current_exe()?;
     let root = exe.parent().context("missing installation directory")?;
     let output = args.output.as_ref().map(std::path::absolute).transpose()?;
     std::env::set_current_dir(root.join(".local")).context("run ./setup first")?;
-    let mut decoder = Decoder::new(args.backend, args.model, &args.language).await?;
+    let mut decoder = if matches!(args.action, Action::Check) {
+        Decoder::new(args.backend, args.model, &args.language).await?
+    } else {
+        Decoder::recording(args.backend, args.model, &args.language).await?
+    };
     eprintln!(
-        "Loaded Whisper {} on the {} encoder. Offline mode enabled.",
-        args.model.name(),
+        "Loaded {} on the {} encoder. Offline mode enabled.",
+        decoder.model.title(),
         decoder.active.name().to_uppercase()
     );
     if matches!(args.action, Action::Check) {
@@ -332,11 +372,11 @@ async fn main() -> Result<()> {
     append(
         &mut file,
         &format!(
-            "# Meeting · {}\n\nWhisper {} · {} encoder · {}",
+            "# Meeting · {}\n\n{} · {} encoder · {}",
             now.format("%F %T %:z"),
-            args.model.name(),
+            decoder.model.title(),
             decoder.active.name().to_uppercase(),
-            args.language
+            decoder.language_label()
         ),
     )?;
     eprintln!(
@@ -370,6 +410,9 @@ mod tests {
         let defaults = Args::try_parse_from(["duplex"]).unwrap();
         assert_eq!(defaults.model, Model::Small);
         assert_eq!(defaults.language, "auto");
+        let parakeet = Args::try_parse_from(["duplex", "check", "--model", "parakeet"]).unwrap();
+        assert_eq!(parakeet.model, Model::Parakeet);
+        assert_eq!(parakeet.model.weights(), "parakeet/model");
         for name in ["turbo", "large-v3-turbo"] {
             let args = Args::try_parse_from([
                 "duplex",

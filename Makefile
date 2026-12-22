@@ -29,15 +29,21 @@ uninstall:
 	@if [[ "$$(readlink "$(LINK)")" == "$(CURDIR)/duplex" ]]; then rm "$(LINK)"; fi
 
 BACKEND ?= npu
+PARAKEET ?= 0
 EXTENSION_UUID := duplex@blefaudeux.github.io
 EXTENSION_ZIP := .local/extensions/$(EXTENSION_UUID).shell-extension.zip
 
 .PHONY: extension install-extension uninstall-extension test-extension
 extension:
-	bash gnome/pack.sh "$(BACKEND)"
+	PARAKEET="$(PARAKEET)" bash gnome/pack.sh "$(BACKEND)"
 
-install-extension: extension
-	@if [[ "$(BACKEND)" == cpu ]]; then ./setup --cpu --turbo; else ./setup --turbo; fi
+install-extension:
+	@if [[ "$(PARAKEET)" == 1 && "$(BACKEND)" == npu ]]; then \
+		./setup --parakeet && ./duplex-npu check --model parakeet; \
+	elif [[ "$(PARAKEET)" == 0 && "$(BACKEND)" == cpu ]]; then ./setup --cpu --turbo; \
+	elif [[ "$(PARAKEET)" == 0 && "$(BACKEND)" == npu ]]; then ./setup --turbo; \
+	else echo 'Use BACKEND=npu or cpu. PARAKEET=1 requires BACKEND=npu.' >&2; exit 2; fi
+	$(MAKE) extension
 	gnome-extensions install --force "$(EXTENSION_ZIP)"
 	@gnome-extensions enable "$(EXTENSION_UUID)" || echo 'Enable Duplex in Extensions after signing in again.'
 	@echo 'If the button is missing or you updated Duplex, log out and back in.'

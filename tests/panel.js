@@ -62,6 +62,15 @@ export async function run() {
     const path = extension._session.path;
     await choose('model', 'small');
     await choose('language', 'en');
+    const parakeet = GLib.getenv('PARAKEET') === '1';
+    if (extension._choices.model.has('parakeet') !== parakeet)
+        throw new Error('Wrong model options for this installation');
+    if (parakeet) {
+        await choose('model', 'parakeet');
+        if (extension._summary.text !== 'Parakeet · Auto' ||
+            extension._languageHeading.label.text !== 'Turbo fallback language')
+            throw new Error('Parakeet must distinguish detection and fallback language');
+    }
     if (extension._session.path !== path)
         throw new Error('Changing settings disturbed the active recording');
     await click();
@@ -71,6 +80,15 @@ export async function run() {
         throw new Error('Missing transcript');
     await click();
     await expect('Stop Duplex and save transcript');
+    if (parakeet) {
+        await choose('model', 'small');
+        if (extension._summary.text !== 'Small · EN')
+            throw new Error('Switching models lost the language setting');
+        await click();
+        await expect('Start Duplex transcription');
+        await click();
+        await expect('Stop Duplex and save transcript');
+    }
     const secondPath = extension._session.path;
     Main.extensionManager.disableExtension(uuid);
     for (let i = 0; i < 80; i++) {

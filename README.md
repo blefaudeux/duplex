@@ -6,7 +6,7 @@ Duplex transcribes the microphone and the audio going to your speakers or headph
 
 The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the same local Rust recorder as the CLI. You can install it as your desktop user. The first build needs internet access and several GB of free space. The extension installer prepares both [Whisper models](#choose-a-whisper-model), reusing previously verified downloads. Recording and changing settings work offline.
 
-**Already set up Duplex?** Run `make install-extension` in the checkout to rebuild the recorder and install the NPU button. Use `make install-extension BACKEND=cpu` for a CPU-only installation.
+**Already set up Duplex?** Run `make install-extension` in the checkout to rebuild the recorder and install the NPU button. Use `make install-extension PARAKEET=1` for [Parakeet with Turbo fallback](#parakeet-tdt-v3-on-amd-ryzen-ai), or `make install-extension BACKEND=cpu` for a CPU-only installation.
 
 ### Fresh machine
 
@@ -28,9 +28,10 @@ The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the sam
    | Hardware | Install | Verify |
    | --- | --- | --- |
    | Compatible AMD Ryzen AI NPU with access to `/dev/accel/accel0` | `make install-extension` | `./duplex-npu check` |
+   | AMD Ryzen AI with Parakeet, Turbo and Small | `make install-extension PARAKEET=1` | `./duplex-npu check --model parakeet` |
    | Other x86-64 CPU or no working AMD driver | `make install-extension BACKEND=cpu` | `./duplex check --backend cpu` |
 
-   Both NPU profiles were [tested on Ryzen AI 7 PRO 450](#ryzen-ai-7-pro-450-results). They require the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
+   All three models were [tested on Ryzen AI 7 PRO 450](#ryzen-ai-7-pro-450-results). NPU mode requires the AMD driver and firmware. CPU mode skips AMD downloads and the locked-memory prompt. If the NPU check fails, you can rerun the CPU installation in the same checkout.
 
 4. Look for a microphone in the top bar. If it is missing, log out and back in, then run `gnome-extensions enable duplex@blefaudeux.github.io`. Check `gnome-extensions info duplex@blefaudeux.github.io` if it still does not appear. Make sure user extensions are enabled.
 
@@ -39,7 +40,8 @@ The extension targets **GNOME Shell 50 on Ubuntu 26.04 x86-64**. It uses the sam
 Click **Small · Auto ▾** next to the microphone. The microphone itself still starts or stops recording with one click.
 
 - **Small · Efficient** is the default. **Large v3 Turbo · High quality** uses a bigger encoder. Check its speed with `make benchmark` before using it on a live call. On CPU, start with Small because Turbo can fall behind real time.
-- Pick **Detect automatically**, **English**, **French**, or open **More languages** for the alphabetical list. If the meeting uses one language, choosing it avoids an extra language detection pass. Cantonese requires Turbo. Switching from Cantonese to Small resets the language to automatic.
+- **Parakeet TDT v3** appears with the optional NPU install. The panel shows **Parakeet · Auto**. The language picker now sets the **Turbo fallback language**. You can switch straight back to Turbo with your language choice intact.
+- For Whisper, pick **Detect automatically**, **English**, **French**, or open **More languages** for the alphabetical list. If the meeting uses one language, choosing it avoids an extra language detection pass. Cantonese requires Turbo. Switching from Cantonese to Small resets the language to automatic.
 - The panel shows the selection for the next recording, for example **Turbo · FR**. GNOME saves both choices locally. Changing them while recording leaves the active session untouched. The Markdown header records the model, backend and language setting used for that session.
 
 ### Record from the panel
@@ -91,7 +93,7 @@ The labels identify audio routes. Duplex does not access your calendar or identi
 
 Defaults are resolved when the streams open and again on reconnect. Use the actual output node name, without a monitor suffix. If the meeting app uses different devices, select the same nodes in Duplex. Headphones help prevent microphone echo. Opening a Bluetooth mic may switch a headset into call mode. Selecting the built-in laptop microphone can preserve higher playback quality.
 
-Language detection runs per speech window by default. Specifying `--language en` or `--language fr` reduces work and helps with short turns. The first update normally takes 15–20 seconds plus recognition time. Duplex uses a five-candidate beam search, which spends a little more CPU time on ambiguous words. The speech detector accepts shorter and quieter replies, and the recognizer adds half a second of silence after each window to help finish the last word. Times are approximate. Speech recognition can miss brief utterances, split words or produce incorrect text.
+For Whisper, language detection runs per speech window by default. Specifying `--language en` or `--language fr` reduces work and helps with short turns. The first update normally takes 15–20 seconds plus recognition time. Whisper uses a five-candidate beam search, which spends a little more CPU time on ambiguous words. The speech detector accepts shorter and quieter replies, and the recognizer adds half a second of silence after each window to help finish the last word. Times are approximate. Speech recognition can miss brief utterances, split words or produce incorrect text.
 
 ## Rebuild or install
 
@@ -127,18 +129,36 @@ make benchmark
 
 Use `--model small` for the efficient profile or `--model large-v3-turbo` (alias `turbo`) for high quality. Use `--language auto` for automatic detection or a Whisper language code such as `fr`. The chosen model is preserved on retries and recorded in the Markdown header.
 
-`make benchmark` checks both models on the NPU with the same English sample and silence. Use `make benchmark BACKEND=cpu` for CPU. This is a speed and basic recognition check. Compare accuracy on representative speech before choosing a default. If Turbo fails to load, select Small. Strict NPU mode never switches models or falls back to CPU.
+`make benchmark` checks both models on the NPU with the same English sample and silence. Use `make benchmark BACKEND=cpu` for CPU. This is a speed and basic recognition check. Compare accuracy on representative speech before choosing a default. If Turbo fails to load, select Small. Strict NPU mode keeps the encoder on the NPU.
+
+## Parakeet TDT v3 on AMD Ryzen AI
+
+To install or update the GNOME option, run `make install-extension PARAKEET=1` and log out and back in. This adds about 1.35 GB of downloads to the Turbo installation. The installer checks speech and silence on the NPU before replacing the extension. If the check fails, see `.local/parakeet-worker.log` and keep using Turbo. A plain `make install-extension` installs the two Whisper choices.
+
+For the CLI alone, use the following commands.
+
+```bash
+./setup --parakeet
+./duplex-npu check --model parakeet
+./duplex-npu record --model parakeet --language en
+```
+
+- [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) detects speech in 25 European languages, including English and French. The language cannot be forced. In the example, `en` applies only to Turbo. For meetings outside Parakeet's language coverage, select Turbo directly.
+- If Parakeet fails to load, times out, exits or reports CPU execution, recording switches to **Whisper Large v3 Turbo** for the session. Duplex retries the pending audio, reports the switch and records the actual model in Markdown. The next recording tries your selected model again. Recognition errors alone do not trigger a retry.
+- The GNOME NPU launcher and `./duplex-npu` require a working NPU for both models. With `./duplex record --model parakeet --backend auto`, Turbo can also run on CPU. The Parakeet **check** never substitutes Turbo or CPU.
+- Setup verifies the [FastFlowLM 1.0.17](https://github.com/ROCm/FastFlowLM/releases/tag/v1.0.17) package, matching headers, XRT development files and [NPU2 model conversion](https://huggingface.co/FastFlowLM/Parakeet-TDT-0.6B-v3-NPU2/tree/77208f6d44ce1f9bfa2462c52cfd6acaca773785) of NVIDIA's [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) weights. It extracts the native library and two kernels locally. No FastFlowLM service is installed or started. The NPU runs the encoder blocks and TDT decoder. The CPU handles voice detection, audio features and parts of attention and projection.
 
 ### Ryzen AI 7 PRO 450 results
 
-Both models passed the bundled speech and silence checks on Ubuntu 26.04. Each time below is one run on the same 11-second clip with `--language en`, after loading the model. In NPU mode the CPU still handles speech detection and text decoding.
+All three models passed the bundled speech and silence checks on Ubuntu 26.04. Each time below is one run on the same 11-second clip after model loading. Whisper used `--language en` and Parakeet used automatic detection.
 
 | Model | NPU encoder | CPU only |
 | --- | ---: | ---: |
 | Small | 1.07 s | 3.13 s |
 | Large v3 Turbo | 2.14 s | 15.06 s |
+| Parakeet TDT v3 | 0.12 s | NPU required |
 
-Turbo processed this clip about five times faster than real time with the NPU. Both models produced the same words with a punctuation difference. This single-source test does not measure meeting accuracy, simultaneous speakers, or video-call load.
+Parakeet and Turbo produced identical words and punctuation on this clip. Small differed in punctuation. This single-source test does not measure meeting accuracy, simultaneous speakers, or video-call load.
 
 ## AMD locked-memory limit
 
@@ -186,7 +206,7 @@ sudo rm /etc/security/limits.d/90-duplex.conf
 
 ## Hardware and privacy
 
-Rust manages capture, the inference process, recovery and transcript writing. A small C++ adapter in `worker.cpp` uses the pinned whisper.cpp API. The AMD worker runs the encoder on the NPU through Vitis AI. The CPU handles voice detection and text decoding. GPU acceleration is disabled. Recognition runs at reduced scheduling priority with two inference threads. Silence skips Whisper.
+Rust manages capture, the inference process, recovery and transcript writing. A small C++ adapter in `worker.cpp` uses the pinned whisper.cpp API. The AMD Whisper worker runs the encoder on the NPU through Vitis AI. With Whisper, the CPU handles voice detection and text decoding. GPU acceleration is disabled. Recognition runs at reduced scheduling priority with two inference threads. The same Silero speech detector gates both model families.
 
 `check` uses the bundled JFK speech sample and silence without opening either live audio stream. Check the printed backend. The NPU needs the Linux `amdxdna` driver and read/write access to `/dev/accel/accel0`. Run the strict NPU check from your desktop session. If the device is hidden in a container, the strict check fails. For initialization errors see `.local/npu-worker.log`. Automatic mode reports a CPU fallback and retries a failed window once. The strict mode never switches to CPU.
 
@@ -208,7 +228,7 @@ make integration
 
 Run `make test-extension` as your normal desktop user. It checks both launcher configurations with a simulated recorder. It needs no administrator privileges, audio input or NPU access. For a real hardware check, use `./duplex-npu check` as described [above](#amd-locked-memory-limit).
 
-The test starts a temporary GNOME Shell with a virtual monitor for each package. A virtual pointer clicks the actual button, selects both models and multiple languages, and verifies that preferences survive re-enabling the extension. The first simulated recording deliberately fails to check recovery, then the test verifies that stopping or disabling the extension finishes the transcript. The test shell disables calendar events and uses a private D-Bus without service activation.
+The test starts a temporary GNOME Shell with a virtual monitor for each package. A virtual pointer clicks the actual button, selects all installed models and multiple languages, and verifies that preferences survive re-enabling the extension. The first simulated recording deliberately fails to check recovery, then the test verifies that stopping or disabling the extension finishes the transcript. The test shell disables calendar events and uses a private D-Bus without service activation.
 
 The default output shows one result per package. A failed panel run prints the captured GNOME log automatically. Run `make test-extension VERBOSE=1` for full logs on success too. Wayland, X11 and graphics messages come from the virtual desktop. Warnings about missing desktop services are expected in the isolated session. Normal recording uses your existing desktop.
 

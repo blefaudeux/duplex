@@ -16,6 +16,8 @@ if not path.parent.exists():
     model, language = "small", "auto"
 elif not list(path.parent.glob("Duplex-*.md")):
     model, language = "large-v3-turbo", "fr"
+elif prefix == ["--desktop"] and len(list(path.parent.glob("Duplex-*.md"))) == 1:
+    model, language = "parakeet", "en"
 else:
     model, language = "small", "en"
 assert sys.argv[1:-1] == prefix + [

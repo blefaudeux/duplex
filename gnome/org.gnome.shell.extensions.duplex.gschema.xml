@@ -5,9 +5,10 @@
       <choices>
         <choice value="small"/>
         <choice value="large-v3-turbo"/>
+        <choice value="parakeet"/>
       </choices>
       <default>'small'</default>
-      <summary>Whisper model for the next recording</summary>
+      <summary>Speech model for the next recording</summary>
     </key>
     <key name="language" type="s">
       <default>'auto'</default>

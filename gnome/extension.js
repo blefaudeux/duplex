@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {launcher} from './checkout.js';
+import {hasParakeet, launcher} from './checkout.js';
 
 // Whisper language codes supported by the pinned whisper.cpp revision.
 // Auto, English and French are displayed directly in the main menu.
@@ -48,6 +48,10 @@ export default class DuplexExtension extends Extension {
 
     _buildOptions() {
         this._settings = this.getSettings();
+        // Keep a saved Parakeet selection usable after switching to a
+        // Whisper-only installation, including the CPU-only package.
+        if (!hasParakeet && this._settings.get_string('model') === 'parakeet')
+            this._settings.set_string('model', 'large-v3-turbo');
         this._options = new PanelMenu.Button(0.5, 'Duplex model and language');
         const box = new St.BoxLayout({style: 'spacing: 3px;'});
         this._summary = new St.Label({y_align: Clutter.ActorAlign.CENTER});
@@ -70,7 +74,10 @@ export default class DuplexExtension extends Extension {
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Model for next recording'));
         choice(menu, 'model', 'small', 'Small  ·  Efficient');
         choice(menu, 'model', 'large-v3-turbo', 'Large v3 Turbo  ·  High quality');
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Spoken language'));
+        if (hasParakeet)
+            choice(menu, 'model', 'parakeet', 'Parakeet TDT v3  ·  Auto language');
+        this._languageHeading = new PopupMenu.PopupSeparatorMenuItem('Spoken language');
+        menu.addMenuItem(this._languageHeading);
         choice(menu, 'language', 'auto', 'Detect automatically');
         choice(menu, 'language', 'en', 'English');
         choice(menu, 'language', 'fr', 'French');
@@ -90,8 +97,10 @@ export default class DuplexExtension extends Extension {
     _syncOptions() {
         const model = this._settings.get_string('model');
         const language = this._settings.get_string('language');
+        const parakeet = model === 'parakeet';
         const turbo = model === 'large-v3-turbo';
-        this._choices.language.get('yue').visible = turbo;
+        this._languageHeading.label.text = parakeet ? 'Turbo fallback language' : 'Spoken language';
+        this._choices.language.get('yue').visible = turbo || parakeet;
         for (const [key, items] of Object.entries(this._choices)) {
             const selected = this._settings.get_string(key);
             for (const [id, item] of items) {
@@ -103,8 +112,10 @@ export default class DuplexExtension extends Extension {
         this._more.label.text = OTHER_LANGUAGES.includes(language)
             ? `More languages · ${current}` : 'More languages';
         const tag = language === 'auto' ? 'Auto' : language.toUpperCase();
-        this._summary.text = `${turbo ? 'Turbo' : 'Small'} · ${tag}`;
-        this._options.accessible_name = `Duplex settings for next recording, ${model}, ${current}`;
+        this._summary.text = parakeet ? 'Parakeet · Auto' : `${turbo ? 'Turbo' : 'Small'} · ${tag}`;
+        this._options.accessible_name = parakeet
+            ? `Parakeet, automatic detection, Turbo fallback language ${current}`
+            : `Duplex settings for next recording, ${model}, ${current}`;
     }
 
     _display(icon, label, name, recording = false) {
@@ -180,6 +191,8 @@ export default class DuplexExtension extends Extension {
                     if (session.connected.size === 2 && !this._timer)
                         this._recording();
                 }
+                if (line.startsWith('Switched to Whisper Turbo'))
+                    Main.notify('Duplex is using the fallback model', line);
                 if (line.includes('interrupted ('))
                     Main.notify('Duplex is reconnecting', line);
             }
@@ -234,7 +247,7 @@ export default class DuplexExtension extends Extension {
         this._clearTimer();
         this._settings.disconnect(this._changedId);
         this._options.destroy();
-        this._settings = this._options = this._summary = this._choices = this._more = null;
+        this._settings = this._options = this._summary = this._choices = this._more = this._languageHeading = null;
         this._button.destroy();
         this._button = this._label = this._icon = null;
     }

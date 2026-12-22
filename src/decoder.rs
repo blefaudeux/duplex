@@ -10,7 +10,7 @@ use tokio::{
 pub struct Decoder {
     pub active: Backend,
     requested: Backend,
-    model: Model,
+    pub model: Model,
     worker: Child,
     replies: Lines<BufReader<ChildStdout>>,
     language: String,
@@ -42,7 +42,38 @@ impl Segment {
 type Speech = Vec<Segment>;
 
 impl Decoder {
+    pub fn language_label(&self) -> &str {
+        if self.model == Model::Parakeet {
+            "auto"
+        } else {
+            &self.language
+        }
+    }
+
+    pub async fn recording(requested: Backend, model: Model, language: &str) -> Result<Self> {
+        match Self::new(requested, model, language).await {
+            Err(e) if model == Model::Parakeet => Self::turbo(requested, language, e).await,
+            result => result,
+        }
+    }
+
+    async fn turbo(requested: Backend, language: &str, error: anyhow::Error) -> Result<Self> {
+        eprintln!("Parakeet unavailable ({error:#}). Trying Whisper Turbo.");
+        let decoder = Self::new(requested, Model::Turbo, language).await?;
+        eprintln!("Switched to Whisper Turbo ({language}).");
+        Ok(decoder)
+    }
+
     pub async fn new(requested: Backend, model: Model, language: &str) -> Result<Self> {
+        if model == Model::Parakeet {
+            ensure!(requested != Backend::Cpu, "Parakeet requires the AMD NPU");
+            ensure!(
+                Path::new("parakeet/model/model.safetensors").is_file()
+                    && Path::new("parakeet/worker").is_file(),
+                "Run ./setup --parakeet first"
+            );
+            return Self::start(Backend::Npu, requested, model, language).await;
+        }
         ensure!(
             Path::new(&model.weights()).is_file(),
             "Missing {}. Run ./setup{} or select an installed model.",
@@ -74,12 +105,17 @@ impl Decoder {
         language: &str,
     ) -> Result<Self> {
         let name = active.name();
-        let log = format!("{name}-worker.log");
-        let binary = Path::new(name).join("worker");
+        let worker_dir = if model == Model::Parakeet {
+            "parakeet"
+        } else {
+            name
+        };
+        let log = format!("{worker_dir}-worker.log");
+        let binary = Path::new(worker_dir).join("worker");
         let mut cmd = Command::new(&binary);
         if active == Backend::Npu {
             ensure!(
-                Path::new(&model.encoder()).is_file(),
+                model == Model::Parakeet || Path::new(&model.encoder()).is_file(),
                 "Missing {}. Run ./setup{} for NPU support.",
                 model.encoder(),
                 if model == Model::Turbo {
@@ -95,14 +131,27 @@ impl Decoder {
                 .context("cannot open /dev/accel/accel0")?;
             let dir = std::env::current_dir()?;
             cmd.env("XILINX_XRT", dir.join("xrt/usr"));
-            cmd.env(
-                "LD_LIBRARY_PATH",
-                std::env::join_paths([
-                    dir.join("flexmlrt/lib"),
-                    dir.join("xrt/usr/lib/x86_64-linux-gnu"),
-                    dir.join("python/cpython-3.12-linux-x86_64-gnu/lib"),
-                ])?,
-            );
+            if model == Model::Parakeet {
+                cmd.env("OMP_NUM_THREADS", "2")
+                    .env("OMP_WAIT_POLICY", "PASSIVE")
+                    .env("PARAKEET_MAX_CHUNK_S", "30")
+                    .env(
+                        "LD_LIBRARY_PATH",
+                        std::env::join_paths([
+                            dir.join("flm/opt/fastflowlm/lib"),
+                            dir.join("xrt/usr/lib/x86_64-linux-gnu"),
+                        ])?,
+                    );
+            } else {
+                cmd.env(
+                    "LD_LIBRARY_PATH",
+                    std::env::join_paths([
+                        dir.join("flexmlrt/lib"),
+                        dir.join("xrt/usr/lib/x86_64-linux-gnu"),
+                        dir.join("python/cpython-3.12-linux-x86_64-gnu/lib"),
+                    ])?,
+                );
+            }
         }
         let mut diagnostics = File::create(&log)?;
         let mut worker = cmd
@@ -175,6 +224,11 @@ impl Decoder {
     pub async fn decode(&mut self, pcm: &[u8]) -> Result<Speech> {
         match self.timed(pcm).await {
             Ok(lines) => Ok(lines),
+            Err(err) if self.model == Model::Parakeet => {
+                let _ = self.worker.kill().await;
+                *self = Self::turbo(self.requested, &self.language, err).await?;
+                self.timed(pcm).await
+            }
             Err(err) => {
                 let retry = if self.requested == Backend::Auto {
                     Backend::Cpu
@@ -202,7 +256,7 @@ pub async fn check(decoder: &mut Decoder) -> Result<()> {
         pcm.extend(sample?.to_le_bytes());
     }
     let started = std::time::Instant::now();
-    let lines = decoder.decode(&pcm).await?;
+    let lines = decoder.timed(&pcm).await?;
     let elapsed = started.elapsed().as_secs_f64();
     let text = lines
         .into_iter()
@@ -210,13 +264,13 @@ pub async fn check(decoder: &mut Decoder) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "Whisper {} · {} encoder · {:.1}s speech in {elapsed:.2}s\n{text}",
-        decoder.model.name(),
+        "{} · {} encoder · {:.1}s speech in {elapsed:.2}s\n{text}",
+        decoder.model.title(),
         decoder.active.name(),
         crate::duration_ms(pcm.len()) as f64 / 1000.
     );
     ensure!(!text.is_empty(), "expected speech");
-    if matches!(decoder.language.as_str(), "en" | "auto") {
+    if matches!(decoder.language_label(), "en" | "auto") {
         let lower = text.to_lowercase();
         ensure!(
             lower.contains("americans") && lower.matches("country").count() >= 2,
@@ -225,7 +279,7 @@ pub async fn check(decoder: &mut Decoder) -> Result<()> {
     }
     pcm.fill(0);
     ensure!(
-        decoder.decode(&pcm).await?.is_empty(),
+        decoder.timed(&pcm).await?.is_empty(),
         "silence produced text"
     );
     println!("Speech and silence checks passed.");
@@ -244,5 +298,88 @@ mod tests {
         assert_eq!((segment.start, segment.end), (320, 15000));
         assert_eq!(segment.text, "Hello there");
         assert!(Segment::parse("0:70    ", 900).unwrap().is_none());
+    }
+
+    #[test]
+    fn parakeet_failure_replays_the_same_window_on_turbo() {
+        // A private working directory keeps dummy weights and workers out of
+        // real installations. Only the child changes directory.
+        if std::env::var_os("DUPLEX_TEST_FALLBACK").is_none() {
+            let tmp = std::process::Command::new("mktemp")
+                .arg("-d")
+                .output()
+                .unwrap();
+            assert!(tmp.status.success());
+            let dir = String::from_utf8(tmp.stdout).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "decoder::tests::parakeet_failure_replays_the_same_window_on_turbo",
+                ])
+                .env("DUPLEX_TEST_FALLBACK", "1")
+                .current_dir(dir.trim())
+                .status()
+                .unwrap();
+            std::fs::remove_dir_all(dir.trim()).unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        use std::{fs, os::unix::fs::PermissionsExt};
+        fs::create_dir("cpu").unwrap();
+        File::create(Model::Turbo.weights()).unwrap();
+        fs::write(
+            "cpu/worker",
+            r#"#!/usr/bin/python3
+import sys
+assert sys.argv[1:] == ['ggml-large-v3-turbo.bin', 'ggml-silero-v6.2.0.bin', 'fr']
+print('READY cpu', flush=True)
+for _ in range(2):
+    assert sys.stdin.buffer.read(4) == (800).to_bytes(4, 'little')
+    assert sys.stdin.buffer.read(1600) == b'ab' * 800
+    print('TEXT 0:5 Bonjour\nDONE', flush=True)
+"#,
+        )
+        .unwrap();
+        fs::set_permissions("cpu/worker", fs::Permissions::from_mode(0o700)).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                // With no Parakeet installation, check fails and recording recovers.
+                assert!(
+                    Decoder::new(Backend::Auto, Model::Parakeet, "fr")
+                        .await
+                        .is_err()
+                );
+                let mut decoder = Decoder::recording(Backend::Auto, Model::Parakeet, "fr")
+                    .await
+                    .unwrap();
+                assert_eq!(decoder.model, Model::Turbo);
+                assert_eq!(decoder.language_label(), "fr");
+
+                // Simulate an NPU worker that exits after a partial result. The
+                // incomplete reply must be discarded and Turbo must stay active.
+                decoder.worker.kill().await.unwrap();
+                let mut dying = Command::new("sh")
+                    .args(["-c", "head -c 1604 >/dev/null; echo 'TEXT 0:1 partial'"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                decoder.replies = BufReader::new(dying.stdout.take().unwrap()).lines();
+                decoder.worker = dying;
+                decoder.model = Model::Parakeet;
+                decoder.active = Backend::Npu;
+                assert_eq!(decoder.language_label(), "auto");
+                for _ in 0..2 {
+                    let speech = decoder.decode(&b"ab".repeat(800)).await.unwrap();
+                    assert_eq!(speech.len(), 1);
+                    assert_eq!(speech[0].text, "Bonjour");
+                    assert_eq!(decoder.model, Model::Turbo);
+                    assert_eq!(decoder.language_label(), "fr");
+                }
+            });
     }
 }

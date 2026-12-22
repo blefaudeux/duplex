@@ -31,6 +31,8 @@ case "$backend" in
     cpu) install -m 755 tests/panel-recorder.py "$root/duplex" ;;
     *) exit 2 ;;
 esac
+export PARAKEET=0
+if [[ $backend == npu ]]; then export PARAKEET=1; fi
 bash gnome/pack.sh "$backend" "$tmp" "$root"
 # Ubuntu may not ship the wallpapers referenced by GNOME's performance test.
 export SHELL_BACKGROUND_IMAGE=/usr/share/pixmaps/debian-logo.png
@@ -48,8 +50,9 @@ timeout 45 dbus-run-session --config-file="$PWD/tests/panel-bus.conf" -- \
 
 shopt -s nullglob
 files=("$tmp"/Documents/duplex/Duplex-*.md)
-if (( ${#files[@]} != 2 )); then
-    echo "FAIL  ${backend^^} panel test expected 2 transcripts, found ${#files[@]}" >&2
+expected=$((2 + PARAKEET))
+if (( ${#files[@]} != expected )); then
+    echo "FAIL  ${backend^^} panel test expected $expected transcripts, found ${#files[@]}" >&2
     cat "$log" >&2
     exit 1
 fi

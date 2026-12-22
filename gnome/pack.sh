@@ -16,4 +16,9 @@ trap 'rm -r -- "$stage"' EXIT
 cp gnome/metadata.json gnome/extension.js gnome/*.gschema.xml "$stage/"
 /usr/bin/python3 -c 'import json,sys; print("export const launcher = " + json.dumps(sys.argv[1:]) + ";")' \
     "${command[@]}" >"$stage/checkout.js"
+if [[ $backend == npu && ${PARAKEET:-0} == 1 ]]; then
+    echo 'export const hasParakeet = true;' >>"$stage/checkout.js"
+else
+    echo 'export const hasParakeet = false;' >>"$stage/checkout.js"
+fi
 gnome-extensions pack --force --schema=org.gnome.shell.extensions.duplex.gschema.xml --extra-source=checkout.js --out-dir="$dest" "$stage"

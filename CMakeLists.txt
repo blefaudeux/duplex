@@ -16,3 +16,16 @@ target_link_libraries(worker PRIVATE whisper)
 if(WHISPER_VITISAI)
     target_link_libraries(worker PRIVATE flexmlrt)
 endif()
+
+if(DUPLEX_PARAKEET)
+    set(local "${CMAKE_SOURCE_DIR}/.local")
+    add_executable(parakeet_worker worker.cpp)
+    target_compile_features(parakeet_worker PRIVATE cxx_std_20)
+    target_compile_definitions(parakeet_worker PRIVATE DUPLEX_PARAKEET)
+    target_include_directories(parakeet_worker SYSTEM PRIVATE "${local}/parakeet/include"
+        "${local}/xrt-dev/usr/include" "${local}/xrt-dev/usr/include/xrt")
+    target_link_libraries(parakeet_worker PRIVATE whisper
+        "${local}/flm/opt/fastflowlm/lib/libparakeet_tdt_npu.so"
+        "${local}/xrt/usr/lib/x86_64-linux-gnu/libxrt_coreutil.so")
+    set_target_properties(parakeet_worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${local}/parakeet" OUTPUT_NAME worker)
+endif()

@@ -8,13 +8,19 @@ export UV_CACHE_DIR="$root/uv-cache" UV_PYTHON_INSTALL_DIR="$root/python"
 export CARGO_HOME="$root/cargo"
 cpu_only=false
 turbo=false
+parakeet=false
 for opt in "$@"; do
     case "$opt" in
         --cpu) cpu_only=true ;;
         --turbo) turbo=true ;;
-        *) echo "usage: ./setup [--cpu] [--turbo]" >&2; exit 2 ;;
+        --parakeet) parakeet=true; turbo=true ;;
+        *) echo "usage: ./setup [--cpu] [--turbo] [--parakeet]" >&2; exit 2 ;;
     esac
 done
+if "$parakeet" && "$cpu_only"; then
+    echo "Parakeet requires an AMD NPU. Omit --cpu." >&2
+    exit 2
+fi
 for cmd in uv cargo git curl g++ make dpkg-deb pw-record wpctl; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See README.md" >&2; exit 1; }
 done
@@ -45,7 +51,7 @@ model() {
 }
 
 build() {
-    cmake -S . -B "$root/$1" -DCMAKE_BUILD_TYPE=Release -DWHISPER_VITISAI="$2" \
+    cmake -S . -B "$root/$1" -DCMAKE_BUILD_TYPE=Release -DDUPLEX_PARAKEET=OFF -DWHISPER_VITISAI="$2" \
       -DFlexmlRT_DIR="$root/flexmlrt/share/cmake/FlexmlRT"
     cmake --build "$root/$1" --target worker --parallel 4
 }
@@ -78,3 +84,4 @@ if "$turbo"; then
     model amd/whisper-large-turbo-onnx-npu 149424fe9377d71dfbd474dddb2aa47bb53076db ggml-large-v3-turbo-encoder-vitisai.rai c73bbabc7210ccc64376e81bbffb5b397b6b4ff5f5020d5cca90ed815c6708d0
 fi
 build npu ON
+if "$parakeet"; then source ./setup-parakeet.sh; fi
