@@ -44,11 +44,11 @@ Click **Small · Auto ▾** next to the microphone. The microphone itself still 
 
 ### Record from the panel
 
-Get consent first. Click the microphone, approve the graphical memory-limit request if needed, and wait for **a red stop icon and timer**. The timer starts when both audio routes connect. Click again to stop. Wait for **Saving…** to finish before logging out. A notification shows the saved file, for example `~/Documents/Duplex-2026-12-18_14-30-00.md`. Disabling the extension, including when GNOME disables it at screen lock, requests a stop. Unlocking does not restart recording.
+Get consent first. Click the microphone, approve the graphical memory-limit request if needed, and wait for **a red stop icon and timer**. The timer starts when both audio routes connect. Click again to stop. Wait for **Saving…** to finish before logging out. A notification shows the saved file, for example `~/Documents/duplex/Duplex-2026-12-18_14-30-00.md`. Disabling the extension, including when GNOME disables it at screen lock, requests a stop. Unlocking does not restart recording.
 
 The NPU button uses strict NPU mode. On systems with a low hard limit, the desktop may ask for authorization on each start. Only `/usr/bin/prlimit` runs through `pkexec` to change the launcher's temporary [locked-memory limit](#amd-locked-memory-limit). The recorder runs as you. Canceling authorization prevents capture. CPU mode needs no such authorization. To avoid repeat prompts, see [one-time NPU setup](#use-the-npu-without-repeated-password-prompts).
 
-The extension always writes to `~/Documents`. The CLI keeps its own default of `transcripts/` inside the checkout. If you have enabled file synchronization for Documents, your sync service may upload files independently of Duplex.
+The extension and CLI save new transcripts in `~/Documents/duplex/`. Duplex creates the folder on first use and leaves existing files in place. Use `--output` to choose another path from the CLI. If you have enabled file synchronization for Documents, your sync service may upload files independently of Duplex.
 
 ### Update, move or remove
 
@@ -68,7 +68,7 @@ cd ~/Git/duplex
 
 For NPU recording on Ubuntu sessions with a low locked-memory limit, use [the NPU launcher](#amd-locked-memory-limit).
 
-Wait for both **Microphone connected** and **Speakers connected**. Press **Ctrl+C** once to finish. Duplex processes pending speech before printing the final path. Open the new file in `transcripts/`. It looks like this.
+Wait for both **Microphone connected** and **Speakers connected**. Press **Ctrl+C** once to finish. Duplex processes pending speech before printing the final path. Open the new file in `~/Documents/duplex/`. It looks like this.
 
 > **00:00:02 · Microphone**
 > Let's review the agenda.
@@ -190,7 +190,7 @@ Rust manages capture, the inference process, recovery and transcript writing. A 
 
 `check` uses the bundled JFK speech sample and silence without opening either live audio stream. Check the printed backend. The NPU needs the Linux `amdxdna` driver and read/write access to `/dev/accel/accel0`. Run the strict NPU check from your desktop session. If the device is hidden in a container, the strict check fails. For initialization errors see `.local/npu-worker.log`. Automatic mode reports a CPU fallback and retries a failed window once. The strict mode never switches to CPU.
 
-A Linux seccomp filter restricts socket creation to Unix sockets for the recorder and its children. The local PipeWire connection uses a Unix socket. There is no cloud service or background downloader. Audio stays in memory. Transcripts are created exclusively, with owner-only permissions. Default transcripts and runtime logs are ignored by Git. Keep custom paths in a private, ignored directory.
+A Linux seccomp filter restricts socket creation to Unix sockets for the recorder and its children. The local PipeWire connection uses a Unix socket. There is no cloud service or background downloader. Audio stays in memory. Transcripts are created exclusively, with owner-only permissions. Default transcripts live outside the checkout. Runtime logs are ignored by Git. Keep custom paths in a private, ignored directory.
 
 After 15 seconds Duplex looks back five seconds for a pause of at least 300 ms. If speech continues it waits up to five more seconds, then splits at a low-energy point. It preserves every sample across the split, orders segments across both sources and syncs each published entry to disk. Lost streams are retried and marked in the transcript. A prolonged backlog or failed recording is reported. Sudden termination can lose pending speech.
 

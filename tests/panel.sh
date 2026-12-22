@@ -47,7 +47,7 @@ timeout 45 dbus-run-session --config-file="$PWD/tests/panel-bus.conf" -- \
     }
 
 shopt -s nullglob
-files=("$tmp"/Documents/Duplex-*.md)
+files=("$tmp"/Documents/duplex/Duplex-*.md)
 if (( ${#files[@]} != 2 )); then
     echo "FAIL  ${backend^^} panel test expected 2 transcripts, found ${#files[@]}" >&2
     cat "$log" >&2

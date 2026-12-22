@@ -91,7 +91,7 @@ struct Args {
     /// Playback PipeWire node name or serial.
     #[arg(long, default_value = "auto")]
     sink: String,
-    /// New transcript file. Defaults to transcripts/ beside the executable.
+    /// New transcript file. Defaults to ~/Documents/duplex/.
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// Stop automatically after N seconds.
@@ -318,10 +318,14 @@ async fn main() -> Result<()> {
         return decoder::check(&mut decoder).await;
     }
     let now = Local::now();
-    let path = output.unwrap_or_else(|| {
-        root.join("transcripts")
-            .join(now.format("%Y-%m-%d_%H-%M-%S.md").to_string())
-    });
+    let path = match output {
+        Some(path) => path,
+        None => std::env::home_dir()
+            .filter(|home| home.is_absolute())
+            .context("cannot determine home directory, specify --output")?
+            .join("Documents/duplex")
+            .join(now.format("Duplex-%Y-%m-%d_%H-%M-%S.md").to_string()),
+    };
     fs::create_dir_all(path.parent().context("invalid output path")?)?;
     let mut file =
         File::create_new(&path).with_context(|| format!("creating new file {}", path.display()))?;

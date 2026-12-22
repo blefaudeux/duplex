@@ -1,11 +1,11 @@
 {
     "uuid": "duplex@blefaudeux.github.io",
     "name": "Duplex",
-    "description": "Start and stop offline microphone and system audio transcription. Saves private Markdown files to ~/Documents using your local Duplex installation.",
+    "description": "Start and stop offline microphone and system audio transcription. Saves private Markdown files to ~/Documents/duplex using your local Duplex installation.",
     "shell-version": [
         "50"
     ],
-    "version": 2,
+    "version": 3,
     "url": "https://github.com/blefaudeux/duplex",
     "settings-schema": "org.gnome.shell.extensions.duplex"
 }

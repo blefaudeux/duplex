@@ -40,9 +40,11 @@ wpctl inspect @DEFAULT_AUDIO_SOURCE@ | grep -q "node.name = \"TestInput\"" || { 
 wpctl inspect @DEFAULT_AUDIO_SINK@ | grep -q "node.name = \"TestOutput\""
 # Two different phrases from the same public-domain speech.
 sample=.local/whisper/samples/jfk.wav
-"${DUPLEX:-./duplex}" record --seconds 17 --language en --output "$tmp/test.md" &
+# Use a private home to exercise the real default and directory creation.
+HOME="$tmp/home" "${DUPLEX:-./duplex}" record --seconds 17 --language en &
 app=$!
-for i in {1..100}; do test -e "$tmp/test.md" && break; sleep .1; done
+dir="$tmp/home/Documents/duplex"
+for i in {1..100}; do test -d "$dir" && break; sleep .1; done
 sleep .8
 pw-link -l
 dd if="$sample" bs=32K iflag=skip_bytes,count_bytes skip=78 count=156800 status=none | pw-play --raw --rate=16000 --channels=1 --format=s16 --target=FeedInput - &
@@ -51,10 +53,14 @@ dd if="$sample" bs=32K iflag=skip_bytes skip=160078 status=none | pw-play --raw 
 wait "$app"
 sleep .3
 if pw-link -l | grep -q pw-record; then echo "Recording streams remained after exit"; exit 1; fi
-cat "$tmp/test.md"
-grep -A1 '· Microphone' "$tmp/test.md" | grep -iq 'americans'
-grep -A1 '· Speakers' "$tmp/test.md" | grep -iq 'country'
-test "$(stat -c %a "$tmp/test.md")" = 600
+shopt -s nullglob
+files=("$dir"/Duplex-*.md)
+[[ ${#files[@]} == 1 ]]
+test "$(stat -c %a "$dir")" = 700
+cat "${files[0]}"
+grep -A1 '· Microphone' "${files[0]}" | grep -iq 'americans'
+grep -A1 '· Speakers' "${files[0]}" | grep -iq 'country'
+test "$(stat -c %a "${files[0]}")" = 600
 # Interrupt a short recording after killing its worker. The application must
 # retry buffered speech, finish the last partial window and reap both streams.
 "${DUPLEX:-./duplex}" record --mic TestInput --sink TestOutput --language en --backend cpu --seconds 25 -o "$tmp/tail.md" &

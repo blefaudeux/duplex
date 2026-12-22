@@ -134,7 +134,7 @@ export default class DuplexExtension extends Extension {
             return;
         }
         const stamp = GLib.DateTime.new_now_local().format('%Y-%m-%d_%H-%M-%S');
-        const path = GLib.build_filenamev([GLib.get_home_dir(), 'Documents', `Duplex-${stamp}.md`]);
+        const path = GLib.build_filenamev([GLib.get_home_dir(), 'Documents', 'duplex', `Duplex-${stamp}.md`]);
         try {
             // Fixed argv, no shell interpolation. The launcher execs the recorder
             // in the same process, so SIGINT reaches only this recording.

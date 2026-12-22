@@ -21,11 +21,11 @@ else:
 assert sys.argv[1:-1] == prefix + [
     "record", "--model", model, "--language", language, "--output"
 ]
-assert path.parent == Path.home() / "Documents"
+assert path.parent == Path.home() / "Documents" / "duplex"
 assert path.match("Duplex-*.md")
 # Fail the first startup, as if the user declined authentication.
 if not path.parent.exists():
-    path.parent.mkdir()
+    path.parent.mkdir(parents=True)
     time.sleep(0.25)
     print("Simulated startup rejection (expected in this test)", file=sys.stderr)
     sys.exit(126)
